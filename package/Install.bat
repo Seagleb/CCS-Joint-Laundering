@@ -1,5 +1,5 @@
 @echo off
-title Cash Cleaner Co-op
+title Joint Laundering
 if not exist "%~dp0install.ps1" goto zip
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*
 goto end

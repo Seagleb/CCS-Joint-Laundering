@@ -1,4 +1,4 @@
-r"""Builds the zip for players: release\CashCleanerCoop-<version>.zip
+r"""Builds the zip for players: release\JointLaundering-<version>.zip
 
   python -I build_release.py [ccscoop.dll]      without a DLL the mod is compiled from native\src
 
@@ -16,7 +16,7 @@ STAGE = os.environ.get("STAGE", r"H:\CashCleanerCoopDev\release")
 CREW = os.environ.get("CREW", os.path.join(ROOT, "art", "crew"))
 
 version = re.search(r'#define CCS_VERSION "([^"]+)"', open(os.path.join(ROOT, "native", "src", "session.h"), encoding="utf-8").read())[1]
-name = "CashCleanerCoop-" + version
+name = "JointLaundering-" + version
 top = os.path.join(STAGE, name)
 if os.path.exists(top):
     shutil.rmtree(top)

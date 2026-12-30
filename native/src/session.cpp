@@ -122,7 +122,7 @@ static void hHello(Peer& p, Reader& r) {
     u32 magic = r.pod<u32>(), proto = r.pod<u32>(), build = r.pod<u32>(); std::string nm = r.str().substr(0, 40), pw = r.str(), tok = r.str();
     const char* no = nullptr;
     if (r.bad || magic != 0xC0C4) no = "This is not a co-op session.";
-    else if (proto != PROTO) no = "Different mod version. The host has Cash Cleaner Co-op " CCS_VERSION ". Both players need the same one.";
+    else if (proto != PROTO) no = "Different mod version. The host has Joint Laundering " CCS_VERSION ". Both players need the same one.";
     else if (build != gameBuild()) no = "Different game version. Let Steam update the game on both PCs.";
     else if (!S.password.empty() && pw != S.password && tok != S.token) no = "Wrong password.";     // the token is only in invitations then
     else if (p.steam && !S.allowAnyone && !net::isFriend(p.steam) && tok != S.token) no = "The host only accepts Steam friends or invited players.";

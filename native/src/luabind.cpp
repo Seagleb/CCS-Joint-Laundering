@@ -19,7 +19,7 @@ using namespace ue; using namespace coop;
 
 API coop_init(lua_State* s) {
     std::string e; if (!luaInit(e)) { logf("%s", e.c_str()); return 0; }
-    L l(s); bool ok = init(e); logf("Cash Cleaner Co-op " CCS_VERSION "%s%s, game build %08x%s", ok ? "" : " could not start: ", e.c_str(), gameBuild(), gameBuild() == TESTED_BUILD ? "" : " (not the one the mod was made with)"); l.pushBool(ok); l.push(std::string_view(e)); return 2;
+    L l(s); bool ok = init(e); logf("Joint Laundering " CCS_VERSION "%s%s, game build %08x%s", ok ? "" : " could not start: ", e.c_str(), gameBuild(), gameBuild() == TESTED_BUILD ? "" : " (not the one the mod was made with)"); l.pushBool(ok); l.push(std::string_view(e)); return 2;
 }
 API coop_tick(lua_State* s) {                                                  // once per frame on the game thread
     static double last = 0; double t = now_ms(); double dt = last ? std::min(0.25, (t - last) / 1000) : 0.016; last = t; if (ready()) tick(dt); (void)s; return 0;

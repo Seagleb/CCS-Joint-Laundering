@@ -1,5 +1,5 @@
-CASH CLEANER CO-OP @VERSION@
-Play Cash Cleaner Simulator together in one workshop.
+JOINT LAUNDERING @VERSION@
+Co-op for Cash Cleaner Simulator: play together in one workshop.
 
 A free fan-made mod for the Steam version on Windows. The makers of the
 game have nothing to do with it. Made with game version 1.7.5.1419.

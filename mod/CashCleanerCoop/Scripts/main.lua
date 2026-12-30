@@ -1,4 +1,4 @@
--- Cash Cleaner Co-op: loads the native part and runs it once per frame.
+-- Joint Laundering: loads the native part and runs it once per frame.
 local here = CCSCOOP_DIR or debug.getinfo(1, "S").source:gsub("^@", ""):gsub("\\", "/"):match("^(.*)/[^/]*$")
 local DLL = CCSCOOP_DLL or (here .. "/../native/ccscoop.dll")          -- not in a folder "dlls": UE4SS would take that for a C++ mod
 if CCSCOOP and CCSCOOP.stop then CCSCOOP.stop() end          -- reloading during development

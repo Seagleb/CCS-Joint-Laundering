@@ -166,7 +166,7 @@ static bool build() {
     UObject* t = column(); g_toasts = t; show(t, V_Ghost); anchor(add(canvas, t), {0.5, 0}, {0.5, 0}, {0, 26});
     // The panel: a dark box with a pink outline.
     UObject *p = frame(DARK, PINK, 3), *w = make("/Script/UMG.SizeBox"), *v = column(); if (!p || !w || !v) return false; { Call c(w, "SetWidthOverride"); c.set("InWidthOverride", 700.0f); c.run(); }
-    add(p, w, {30, 22, 30, 28}); add(w, v); UObject* r = line(v, {}); add(r, text("CO-OP", 30), {}, 1, 2); add(r, text("version " CCS_VERSION, 11, GREY, false), {12, 8, 0, 0}, 1, 2, 1); button(r, "X", A_Close, "", false, 14); g_status = text("", 14, CYAN, false, true); add(v, g_status.o, {0, 2, 0, 0}); g_body = column(); add(v, g_body.o);
+    add(p, w, {30, 22, 30, 28}); add(w, v); UObject* r = line(v, {}); add(r, text("JOINT LAUNDERING", 30), {}, 1, 2); add(r, text("version " CCS_VERSION, 11, GREY, false), {12, 8, 0, 0}, 1, 2, 1); button(r, "X", A_Close, "", false, 14); g_status = text("", 14, CYAN, false, true); add(v, g_status.o, {0, 2, 0, 0}); g_body = column(); add(v, g_body.o);
     // Behind it a shade over the whole screen that also keeps clicks away from the game's menu.
     UObject *shade = make("/Script/UMG.Border"), *over = make("/Script/UMG.Overlay"); if (!shade || !over) return false; put(shade, "BrushColor", "(R=0,G=0,B=0,A=0.7)"); add(over, shade); add(over, p, {}, 2, 2); g_panel = over; show(over, V_Collapsed);
     if (UObject* s = add(canvas, over)) { struct { V2 a, b; } full{{0, 0}, {1, 1}}; Call a(s, "SetAnchors"); a.set("InAnchors", full); a.run(); Call o(s, "SetOffsets"); o.set("InOffset", Pad{}); o.run(); }

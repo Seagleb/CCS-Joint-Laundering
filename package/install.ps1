@@ -1,4 +1,4 @@
-# Cash Cleaner Co-op: puts the mod into the game's folder, or takes it out again with -Remove.
+# Joint Laundering: puts the mod into the game's folder, or takes it out again with -Remove.
 #   -Game <folder>  the game's folder, when it is not found by itself
 #   -Yes            answer every question with yes
 param([string]$Game = "", [switch]$Remove, [switch]$Yes)
@@ -40,7 +40,7 @@ function FindGame {
 }
 
 Say ""
-Say "Cash Cleaner Co-op" "Magenta"
+Say "Joint Laundering" "Magenta"
 if (-not $Remove -and -not (Has "$New\ue4ss\Mods\CashCleanerCoop\native\ccscoop.dll")) { Quit "Some files are missing. Extract the whole zip file first, then start Install.bat from the extracted folder." }
 if (-not $Game) { $Game = FindGame }
 if (-not (IsGame $Game) -and -not $Yes) {
@@ -77,7 +77,7 @@ $how = ""; if (Has $Note) { $how = [IO.File]::ReadAllText($Note).Trim() }
 
 # ---- take it out
 if ($Remove) {
-    if (-not (Has $Mod)) { Quit "Cash Cleaner Co-op is not installed there. Nothing was changed." }
+    if (-not (Has $Mod)) { Quit "Joint Laundering is not installed there. Nothing was changed." }
     Remove-Item -LiteralPath $Mod -Recurse -Force
     if ($how -eq "replaced" -and (Has "$Old\UE4SS.dll")) {
         foreach ($m in OtherMods) { if (-not (Has "$Win\Mods\$($m.Name)")) { New-Item -ItemType Directory -Force -Path "$Win\Mods" | Out-Null; Move-Item -LiteralPath $m.FullName -Destination "$Win\Mods\$($m.Name)" } }      # added since then
@@ -88,7 +88,7 @@ if ($Remove) {
     } elseif ($how -eq "new" -and -not @(OtherMods).Count) {
         if (Has "$Win\dwmapi.dll") { Remove-Item -LiteralPath "$Win\dwmapi.dll" -Force }; Remove-Item -LiteralPath $Root -Recurse -Force
     } else { Say "The mod loader UE4SS stays, for your other mods." }
-    Say ""; Say "Cash Cleaner Co-op has been removed. Your saves were not touched." "Green"; exit 0
+    Say ""; Say "Joint Laundering has been removed. Your saves were not touched." "Green"; exit 0
 }
 
 # ---- put it in
@@ -96,7 +96,7 @@ $right = (Same "$Win\dwmapi.dll" "$New\dwmapi.dll") -and (Same "$Root\UE4SS.dll"
 $another = (Has "$Root\UE4SS.dll") -or (Has "$Win\UE4SS.dll")
 if ($right) { if (-not $how) { $how = "kept" } }
 elseif ($another) {
-    Say ""; Say "Another version of the mod loader UE4SS is installed there. Cash Cleaner Co-op needs version 4.0.0."
+    Say ""; Say "Another version of the mod loader UE4SS is installed there. Joint Laundering needs version 4.0.0."
     Say "Your other mods stay, but they were made for the other version. Uninstall.bat brings the old version back."
     if (-not (Ask "Replace it?")) { Quit "Nothing was changed." }
     $how = "replaced"
@@ -105,7 +105,7 @@ elseif ($another) {
         if (Has "$Win\Mods\mods.txt") { New-Item -ItemType Directory -Force -Path "$Root\Mods" | Out-Null; if (-not (Has "$Root\Mods\mods.txt")) { Copy-Item -LiteralPath "$Win\Mods\mods.txt" -Destination "$Root\Mods\mods.txt" } }
     } else { MoveFiles $Newer $Win $Old }
 } elseif (Has "$Win\dwmapi.dll") {
-    Quit "There is already a file dwmapi.dll next to the game's program. It belongs to another mod or tool, and Cash Cleaner Co-op needs the same name. Remove that one first if you do not need it: $Win. Nothing was changed."
+    Quit "There is already a file dwmapi.dll next to the game's program. It belongs to another mod or tool, and Joint Laundering needs the same name. Remove that one first if you do not need it: $Win. Nothing was changed."
 } else { $how = "new" }
 
 if (Has $Mod) { Remove-Item -LiteralPath $Mod -Recurse -Force }
@@ -114,7 +114,7 @@ if ($how -eq "replaced" -and (Has "$Old\UE4SS.dll") -and (Has "$Win\Mods")) { Ad
 [IO.File]::WriteAllText($Note, $how)
 foreach ($n in @("dwmapi.dll", "ue4ss\UE4SS.dll", "ue4ss\Mods\CashCleanerCoop\native\ccscoop.dll", "ue4ss\Mods\CashCleanerCoop\Scripts\main.lua", "ue4ss\Mods\CashCleanerCoop\crew\crew.bin")) { if (-not (Same "$Win\$n" "$New\$n")) { Quit "The file $n did not arrive. An antivirus program may have removed it. Allow it there and start this again." } }
 
-Say ""; Say "Cash Cleaner Co-op is installed." "Green"
+Say ""; Say "Joint Laundering is installed." "Green"
 Say "Start the game through Steam. There is a CO-OP button in the main menu and in the pause menu."
 Say "Your friends need the same version, so give them this same zip file."
 exit 0
