@@ -1,0 +1,15 @@
+# Third assignment: what still gives it away
+
+Seen in the real game with the build of 22:19 (pictures in [review](review)). The mod is further too: arms hang, swing and carry by themselves, hands hold the real object ([box](review/D_real_box.jpg), [gun, vacuum cleaner, canister](review/F_real_tools.jpg)), upper sleeves and black elbows are matt cloth now, planted feet stay on the floor, the ankle no longer bends further than a boot can.
+
+Everything that is not named here is right. Keep it.
+
+1. **Shoulders, the last big one** ([front](review/A_light.jpg), [close](review/B_close.jpg), [squat from the front](review/C_squat.jpg)). The sleeves still read as hockey pads. Why: the armhole is a deep V-groove all the way round, the sleeve is fatter than the shoulder it comes from, and its top bulges above the end of the shoulder line. The groove also collects the saw-tooth shadows that you noticed. A sewn-in sleeve looks different: the line from collar to elbow is one slope without a dip, the seam is a shallow stitched line (3 to 5 mm deep), and front and back of the sleeve run flush into chest and back. Give the torso real shoulders that reach the sleeve's surface at the seam, take volume off the upper third of the sleeve (more in front and behind than sideways), and let the armpit be a soft fold instead of a cut. It has to survive the arm's movement (hanging 10 degrees out, swinging 35 back and forth, 80 forwards, 30 out), so let sleeve and torso overlap as nested, nearly concentric surfaces around the joint. You may move the joint inside the limits of the brief. The game's arm mesh begins 10.4 cm below the joint; above that you are free, and the radius may shrink there.
+2. **Upper arm.** The wide hem makes a step from sleeve to arm in the same colour. A hem that hugs the arm more closely (measure it: the arm is not round, about 8 cm at its widest at 13 cm, 6.9 at 18 cm) with a dark ribbed cuff or a contrasting tape would say "short sleeve over long sleeve" at once.
+3. **Hips in the squat.** The hem cuts straight through the thighs. Split it at the sides (a vent with a rounded corner), and let the front end higher than the back, so that raised thighs have room.
+4. **Wear.** The game's own objects are clean but used: rubbed edges, a few smudges, a dusty lower end. The figure is factory new. A little of it in colour and roughness: soles and boot tips, knee pads, belt edges, cuffs, glove-height smudges on the thighs. It has to disappear at 5 m. Less is right.
+5. **Trousers** are one even grey from belt to boot. A second, slightly different cloth at seat and inner leg, or stronger baked folds behind the knee and at the crotch, would give them a cut. No new parts.
+
+Then the full set of pictures once more, all eight colours, both rooms.
+
+Housekeeping: build into a separate folder and exchange `crew.glb`, the four textures and `palette.json` together at the end of a build. I once loaded a new mesh with old textures. When you are finished, delete `tmp` and `ingame`, keep only JPGs in `renders` that the log links to (1600 pixels wide, quality 88) and adapt the links.
