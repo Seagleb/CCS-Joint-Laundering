@@ -4,7 +4,7 @@
 
 namespace coop {
 enum Part : u8 { P_Props, P_Tags, P_Inner, P_Closed, P_Mods, P_Uses, P_Stickers, P_COUNT };
-enum ClassFlag : u32 { CF_Counter = 1, CF_NoProps = 2, CF_LocalOnly = 4, CF_NoInner = 8, CF_NoState = 16, CF_NoMove = 32, CF_Fast = 64, CF_InHand = 128, CF_Carrier = 256, CF_Push = 512, CF_Loose = 1024 };      // InHand: a block of packs, falls apart as soon as nobody holds it. Carrier: other objects are fastened to it. Push: a cart with a handle. Loose: nothing but what is inside it (a pile, a stack, a pack): it does not exist empty
+enum ClassFlag : u32 { CF_Counter = 1, CF_NoProps = 2, CF_LocalOnly = 4, CF_NoInner = 8, CF_NoState = 16, CF_NoMove = 32, CF_Fast = 64, CF_InHand = 128, CF_Carrier = 256, CF_Push = 512, CF_Loose = 1024, CF_Heavy = 2048 };      // InHand: a block of packs, falls apart as soon as nobody holds it. Carrier: other objects are fastened to it. Push: a cart with a handle. Loose: nothing but what is inside it (a pile, a stack, a pack): it does not exist empty. Heavy: a table, a rack, a washer, a counter: nobody moves it by walking into it
 struct ClassInfo {
     UClass* cls = nullptr; std::string name; u32 flags = 0;
     std::vector<FProperty*> save;                 // SaveGame properties without timer ids
@@ -18,8 +18,8 @@ struct Obj {
     bool interp = false; FVector p0, p1; FQuat q0, q1; double t0 = 0, t1 = 0;
     bool restPending = false; u8 restFlags = X_Sim; double tRest = 0; u32 restSeq = 0; u8 restFrom = 255;
     u64 part[P_COUNT] = {}; std::vector<FGuid> inner; double tSent = -100, quiet = -100; u64 hostHash = 0; u32 fixes = 0;
-    float busy = 0; double speed = 0; u8 stubborn = 0; bool parked = false;                       // parked: client only, held still at the host's position without physics
-    bool body = false; double tBody = -100, tOff = 0; u8 lost = 0;                                // body: it has had physics here, so it can fall (what belongs to the building never has any) / last looked at in the hands / without physics since / how often it had to be switched on
+    float busy = 0; double speed = 0; u8 stubborn = 0; bool parked = false;                       // parked: held still at the host's position without physics
+    bool body = false; double tBody = -100, tOff = 0, tStill = -100; u8 lost = 0;                 // body: it has had physics here, so it can fall (what belongs to the building never has any) / last looked at in the hands / without physics since / host: last held still because of something that a client moves / how often it had to be switched on
 };
 namespace objects {
 void init(); void reset(); void shutdown(); void tick(); void onPeerLive(Peer& p); void onPeerGone(const Peer& p); void beforeSave(); void afterSave(); void onLive();

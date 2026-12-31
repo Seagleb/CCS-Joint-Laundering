@@ -23,8 +23,8 @@ By hand: copy everything inside the folder "files" to
   Cash Cleaner Simulator\CashCleanerSimulator\Binaries\Win64
 
 Updating from an older version: the same three steps. Nothing has to be
-removed first. Everybody has to update: different versions of the mod
-cannot play together.
+removed first. Everybody should update. 1.2.1 can still play together with
+1.2, but then the fix below only works in part. 1.0 and 1.1 cannot join.
 
 To remove the mod, start Uninstall.bat.
 
@@ -62,6 +62,13 @@ HOW IT WORKS
 - When a guest leaves, the things they carried stay in the workshop.
 - When the host leaves, the session ends for everybody.
 - The pause menu does not stop the game while others are playing.
+
+
+NEW IN 1.2.1
+- Fixed: when a guest put a money counter on a table, the table was pushed
+  into the floor, and the counter jumped around while it was counting.
+  Tables, racks, washers, counters and other heavy things now stand still
+  for everybody.
 
 
 NEW IN 1.2

@@ -57,6 +57,11 @@ static i32 offOf(const char* n) { FProperty* p = prop(G.IO, n); return p ? p->of
 UObject* comp(UObject* o, const char* n) { i32 off = offOf(n); return off < 0 ? nullptr : *reinterpret_cast<UObject**>(reinterpret_cast<u8*>(o) + off); }
 TArr<FGuid>* innerOf(UObject* o) { UObject* c = COMP(o, "CompositionComponent"); if (!c) return nullptr; return &PROP(c, "InnerStates")->at<TArr<FGuid>>(c); }
 
+static bool isHeavy(UClass* c) {                                               // the game says so itself; what a player shoves along by walking is left out
+    static const FName heavy = name("Object.Property.Heavy"), massive = name("Object.Property.Massive"); UObject* t = c->cdo ? COMP(c->cdo, "GameplayTags") : nullptr; if (!t || func(c, "CalculatePushForceMultipliers")) return false;
+    auto& s = PROP(t, "StaticTags")->at<TArr<FName>>(t); for (i32 i = 0; i < s.num; i++) if (s.data[i] == heavy || s.data[i] == massive) return true; return false;
+}
+
 // A stack with one thing left turns into that thing, an empty one disappears. The PC where it happens tells the others, so here it must not happen a second time.
 static int g_applying = 0; struct Applying { Applying() { g_applying++; } ~Applying() { g_applying--; } };
 static void onTakenOut(HookCall& c) { if (g_applying) c.block = true; }
@@ -72,7 +77,7 @@ ClassInfo* classInfo(UClass* c) {
         }
     for (const char* n : {"BP_MoneyBlock_C", "BP_CoinBlock_C", "BP_GoldIngotBlock_C", "BP_MoneyStack_C"}) if (i.name == n) i.flags |= CF_InHand;
     for (const char* n : {"BP_MoneyPile_C", "BP_CoinPile_C", "BP_MoneyPackPile_C", "BP_MoneyStack_C", "BP_MoneyCoinStack_C", "BP_MoneyBlock_C", "BP_CoinBlock_C", "BP_GoldIngotBlock_C", "BP_MoneyPack_C", "BP_MoneyCoinRoll_C", "BP_CoinWrappedBlock_C", "BP_MoneyWrappedBlock_C"}) if (i.name == n) i.flags |= CF_Loose;
-    if (prop(c, "PhysicsAttachObject")) i.flags |= CF_Push;
+    if (prop(c, "PhysicsAttachObject")) i.flags |= CF_Push; else if (isHeavy(c)) i.flags |= CF_Heavy;
     if (UFunction* f = func(c, "BndEvt__BP_MoneyStack_CompositionObject_K2Node_ComponentBoundEvent_4_InnerStatesDelegate__DelegateSignature")) hook(f, onTakenOut);
     policy::setupClass(i); return &i;
 }
@@ -107,7 +112,7 @@ static void copyInner(Obj& r) { if (auto* in = innerOf(r.o)) r.inner.assign(in->
 static bool simulating(const Obj& r);
 static Obj* make(UObject* o) {
     auto* r = new Obj; r->o = o; r->idx = o->index; r->serial = ensureSerial(o); r->g = guidOf(o); r->ci = classInfo(o->cls); r->root = rootOf(o); r->seen = g_stamp; r->born = S.now;
-    if (r->root) r->last = r->auth = worldXf(r->root); r->body = simulating(*r);
+    if (r->root) r->last = r->auth = r->anchor = worldXf(r->root); r->body = simulating(*r);
     fingerprint(*r, r->part); copyInner(*r); g_ptr[o] = r; g_id[r->g] = r; g_all.push_back(r); return r;
 }
 static void forget(Obj* r) {
@@ -234,7 +239,7 @@ static void filterStatusTags(u8* st, bool keepLocal, UObject* o) {             /
     auto& cur = PROP(h, "GameplayTags")->at<TArr<FName>>(h); std::vector<FName> v(t.data, t.data + t.num); for (i32 i = 0; i < cur.num; i++) if (isStatusTag(cur[i])) v.push_back(cur[i]);
     if (i32(v.size()) > t.num) { t.data = static_cast<FName*>(resize(t.data, v.size() * sizeof(FName))); t.max = t.num = i32(v.size()); memcpy(t.data, v.data(), v.size() * sizeof(FName)); }
 }
-static u8 flagsOf(const Obj& r) { bool sim = r.puppet || r.owner != S.me ? (r.restFlags & X_Sim) != 0 : simulating(r) || r.held; return u8((sim ? X_Sim : 0) | (frozen(r.o) ? X_Frozen : 0) | (r.held ? X_Held : 0) | (r.moving || r.puppet ? X_Moving : 0)); }
+static u8 flagsOf(const Obj& r) { bool sim = r.puppet || r.owner != S.me ? (r.restFlags & X_Sim) != 0 : simulating(r) || r.held || r.parked; return u8((sim ? X_Sim : 0) | (frozen(r.o) ? X_Frozen : 0) | (r.held ? X_Held : 0) | (r.moving || r.puppet ? X_Moving : 0)); }
 static void outSpawn(Obj& r) {
     Call c(r.o, "SerializeState"); c.run(); u8* st = static_cast<u8*>(c.ptr("State")); if (!st) return; filterStatusTags(st, false, nullptr);
     if (auto* in = innerOf(r.o)) needBank(in->data, in->num);
@@ -339,14 +344,16 @@ void despawn(const FGuid& g, bool toBank) {
 }
 UObject* spawnFromBank(const FGuid& g, const FVector& p, const FQuat& q) { Call c(G.pool, "GetObjectFromId"); c.set("UniqueID", g); c.set("Location", p); c.set("Rotation", toRot(q)); c.run(); return c.ret<UObject*>(); }
 static void freeze(Obj& r, bool on) { if (frozen(r.o) == on) return; Applying quiet; Call c(r.o, "SetFrozen"); c.setBool("frozen", on); c.run(); }
-static void settle(Obj& r, u8 flags) {                                          // at rest: a normal physics body again
+// At rest: a normal physics body again. Not so a client's table, rack, washer or counter. As a loose body it stood between things that do not give way (what another PC moves, what is held still):
+// they pressed it into the floor and shook it, and everything on it with it. It is held still exactly where the host has it, until somebody picks it up or drives off with the cart it lies in.
+static void settle(Obj& r, u8 flags) {
     if (S.host()) ourTurn(r); else remoteHeld(r, false);
-    freeze(r, (flags & X_Frozen) != 0); bool sim = (flags & X_Sim) != 0; r.puppet = r.parked = false; r.interp = false; if (simulating(r) != sim) simulate(r.o, sim);
+    freeze(r, (flags & X_Frozen) != 0); const bool falls = (flags & X_Sim) != 0, sim = falls && !(S.client() && r.ci->flags & CF_Heavy); r.puppet = r.interp = false; r.parked = falls && !sim; if (falls) r.body = true; if (simulating(r) != sim) simulate(r.o, sim);
     if (sim && S.client()) sleep(r);                                            // the host has nobody who could tell it that something falls
-    r.moving = false; r.restFlags = flags; if (r.root) r.last = r.auth = worldXf(r.root); r.tFix = S.now;
+    r.moving = false; r.restFlags = flags; if (r.root) r.last = r.auth = r.anchor = worldXf(r.root); r.tFix = S.now;
 }
 // Host: what a client moved is ours again. It may be in the middle of the air, so it must not go to sleep where it is.
-static void takeBack(Obj& r, u8 flags) { r.owner = 0; r.restPending = false; settle(r, flags); if (flags & X_Sim) wake(r); r.moving = true; r.tMove = S.now; outOwn(r); }
+static void takeBack(Obj& r, u8 flags) { r.owner = 0; r.restPending = false; settle(r, flags); if (flags & X_Sim) wake(r); r.moving = true; r.tMove = r.tAnchor = S.now; r.anchor = r.last; outOwn(r); }
 struct SpawnInfo { FVector p; FQuat q; float scale; u8 owner, flags; u64 hash; };
 static Obj* applySpawn(TmpState& st, const SpawnInfo& i) {
     FGuid g = idOf(st.b); Obj* r = known(g); if (r && !valid(*r)) { forget(r); r = nullptr; }
@@ -545,7 +552,7 @@ static void hRest(Peer& from, Reader& r) {
     if (o->held) remoteHeld(*o, false);
     if (fl & X_Moving || (S.host() && !(fl & X_Frozen) && o->body && !hangsOn(*o))) {      // the client let go of something that still moves a little: go on from there. Also when it says that the thing has no physics: here it has, and it may be in the air
         FVector v{}, a{}; if (fl & X_Moving) { v = r.pod<FVector>(); a = r.pod<FVector>(); } if (r.bad || !S.host() || !std::isfinite(v.x + v.y + v.z + a.x + a.y + a.z)) return;
-        freeze(*o, false); place(o->o, p, q); o->puppet = o->interp = o->restPending = false; o->owner = 0; simulate(o->o, true); setVel(*o, v, a); wake(*o); o->last = worldXf(o->root); o->moving = o->dirtyXf = true; o->tMove = S.now; outOwn(*o, from.id); return;      // not to that client: it knows, and may have taken the thing again meanwhile
+        freeze(*o, false); place(o->o, p, q); o->puppet = o->interp = o->restPending = false; o->owner = 0; simulate(o->o, true); setVel(*o, v, a); wake(*o); o->last = o->anchor = worldXf(o->root); o->tAnchor = S.now; o->moving = o->dirtyXf = true; o->tMove = S.now; outOwn(*o, from.id); return;      // not to that client: it knows, and may have taken the thing again meanwhile
     }
     if (!o->puppet) setPuppet(*o, true);
     queueInterp(*o, p, q); o->restPending = true; o->restFlags = fl; o->tRest = std::max(o->t1, S.now); o->owner = 0; o->tMove = S.now;
@@ -622,7 +629,7 @@ static void hTable(Peer&, Reader& r) {
         if (owner == S.me) continue;                                             // it is ours, or the host had not heard yet that we have given it back
         if (fl & (X_Held | X_Moving)) { o->owner = owner; o->restFlags = fl & (X_Sim | X_Frozen); if (!o->puppet) { setPuppet(*o, true); teleport(*o, p, q); o->tMove = S.now; } remoteHeld(*o, (fl & X_Held) != 0); continue; }
         const bool ghost = o->held; if (o->puppet && !ghost && !first) continue;      // ghost: the host says that nobody holds it
-        o->owner = 0; if (!o->root) continue; o->last = worldXf(o->root); bool off = first ? differs(p, q, o->last, 0.5) : differs(p, q, o->last, 1.2, 0.9998);      // later on no stricter than motion(), or it would shake every heap each time
+        o->owner = 0; if (!o->root) continue; o->last = worldXf(o->root); const bool still = o->ci->flags & CF_Heavy && fl & X_Sim; bool off = still ? differs(p, q, o->last, 0.02, 0.9999995) : first ? differs(p, q, o->last, 0.5) : differs(p, q, o->last, 1.2, 0.9998);      // later on no stricter than motion(), or it would shake every heap each time
         if (off) { teleport(*o, p, q); moved++; } if (off || first || ghost || frozen(o->o) != ((fl & X_Frozen) != 0)) settle(*o, fl); o->auth = o->last; o->auth.pos = p; o->auth.rot = q;
     }
     if (r.bad) return;
@@ -650,7 +657,7 @@ void beforeSave() {
     for (auto& k : g_limbo) if (!get(k.first) && players::inInventory(k.second, k.first) && players::lastPosition(k.second, at) && layDown(k.first, at, n[k.second]++)) g_laid.push_back(k.first);
 }
 void afterSave() { for (auto& g : g_laid) if (UObject* o = objByGuid(g)) { Call c(o, "ReturnToPool"); c.set("stateHandling", u8(1)); c.run(); } g_laid.clear(); }
-void shutdown() { for (auto* r : g_all) if (valid(*r) && r->owner != S.me && (r->puppet || r->held || r->parked)) { ourTurn(*r); r->puppet = false; simulate(r->o, true); } policy::shutdown(); reset(); }
+void shutdown() { for (auto* r : g_all) if (valid(*r) && (r->parked || (r->owner != S.me && (r->puppet || r->held)))) { ourTurn(*r); r->puppet = r->parked = false; simulate(r->o, true); } policy::shutdown(); reset(); }
 
 // ---- per tick
 static void scanList() {
@@ -688,6 +695,10 @@ static void scanList() {
 constexpr double FREE_TIME = 4;                                                // how long a client may simulate something it has let go of or bumped into
 static std::vector<FGuid> g_inHands, g_carts; const std::vector<FGuid>& inHands() { return g_inHands; } const std::vector<FGuid>& carts() { return g_carts; }
 static void bounds(UObject* o, FVector& lo, FVector& hi) { Call k(o, "GetActorBounds"); k.setBool("bOnlyCollidingComponents", false); k.setBool("bIncludeFromChildActors", false); k.run(); const FVector m = k.get<FVector>("Origin"), e = k.get<FVector>("BoxExtent"); lo = {m.x - e.x, m.y - e.y, m.z - e.z}; hi = {m.x + e.x, m.y + e.y, m.z + e.z}; }
+struct Box { FVector lo, hi; };
+static Box boxOf(UObject* o, double m) { Box b; bounds(o, b.lo, b.hi); return {{b.lo.x - m, b.lo.y - m, b.lo.z - m}, {b.hi.x + m, b.hi.y + m, b.hi.z + m}}; }
+static bool meet(const Box& a, const Box& b) { return a.lo.x < b.hi.x && a.hi.x > b.lo.x && a.lo.y < b.hi.y && a.hi.y > b.lo.y && a.lo.z < b.hi.z && a.hi.z > b.lo.z; }
+static Box along(Box b, const FVector& d) { (d.x < 0 ? b.lo.x : b.hi.x) += d.x; (d.y < 0 ? b.lo.y : b.hi.y) += d.y; (d.z < 0 ? b.lo.z : b.hi.z) += d.z; return b; }      // and where it is about to go
 // Loose things on a cart that a client pushes stay that client's for as long as it rolls, and what it shoves along as well. On the host the cart is only moved, not simulated:
 // it would leave its load behind, and the load coming back from there, always a little late, would stand in the way of the cart here.
 struct Bed { FVector lo, hi; Obj* cart; }; static std::vector<Bed> g_beds;
@@ -696,7 +707,7 @@ static void findBeds() {
     g_beds.clear(); if (!S.client() || !talking()) return;
     if (UObject *mv = G.pawn ? ref<UObject*>(G.pawn, "CharacterMovement") : nullptr, *root = mv ? rootOf(G.pawn) : nullptr; root) { g_body = worldXf(root).pos; const FVector &v = ref<FVector>(mv, "Velocity"), &a = ref<FVector>(mv, "Acceleration"), none{}; if (dist2(v, none) > 25 || dist2(a, none) > 25) g_walk = S.now; }
     for (auto& g : g_carts) {
-        Obj* c = get(g); if (!c || !valid(*c) || c->owner != S.me || S.now - c->tAnchor > 1) continue; Bed b{{1e9, 1e9, 1e9}, {-1e9, -1e9, -1e9}, c};
+        Obj* c = get(g); if (!c || !valid(*c) || c->owner != S.me || (S.now - c->tAnchor > 1 && !(S.now - g_walk < 0.3 && mine(c->o)))) continue; Bed b{{1e9, 1e9, 1e9}, {-1e9, -1e9, -1e9}, c};
         auto add = [&](UObject* o) { FVector l, h; bounds(o, l, h); b.lo = {std::min(b.lo.x, l.x), std::min(b.lo.y, l.y), std::min(b.lo.z, l.z)}; b.hi = {std::max(b.hi.x, h.x), std::max(b.hi.y, h.y), std::max(b.hi.z, h.z + 60)}; };
         add(c->o); if (c->ci->flags & CF_Carrier) for (auto* q : g_all) if (valid(*q) && carrierOf(*q) == c) add(q->o); g_beds.push_back(b);
     }
@@ -711,17 +722,14 @@ static bool byOurBody(const Obj& r) {
 // What a client holds or pushes moves only what it touches. A heap it merely stands beside always settles a little differently here than on the host:
 // if that made it ours, the heap would go to and fro between two PCs for as long as something is in our hands.
 static bool touched(const Obj& r) {
-    struct Box { FVector lo, hi; }; static std::vector<Box> hands; static double at = -1;
+    static std::vector<Box> hands; static double at = -1;
     if (at != S.now) {
         at = S.now; hands.clear();
         for (auto* q : g_all) if (q->owner == S.me && valid(*q) && (q->held || (q->ci->flags & CF_Push && q->moving && S.now - q->tFree < 0.1))) {
-            Box b; bounds(q->o, b.lo, b.hi); FVector v{}, a{}; vel(*q, v, a); const double m = 20 + 0.1 * std::min(1000.0, std::max(std::sqrt(dist2(v, {})), q->speed));
-            b.lo = {b.lo.x - m, b.lo.y - m, b.lo.z - m}; b.hi = {b.hi.x + m, b.hi.y + m, b.hi.z + m}; hands.push_back(b);
+            FVector v{}, a{}; vel(*q, v, a); hands.push_back(boxOf(q->o, 20 + 0.1 * std::min(1000.0, std::max(std::sqrt(dist2(v, {})), q->speed))));
         }
     }
-    if (hands.empty()) return false; FVector lo, hi; bounds(r.o, lo, hi);
-    for (auto& b : hands) if (lo.x < b.hi.x && hi.x > b.lo.x && lo.y < b.hi.y && hi.y > b.lo.y && lo.z < b.hi.z && hi.z > b.lo.z) return true;
-    return false;
+    if (hands.empty()) return false; const Box b = boxOf(r.o, 0); for (auto& h : hands) if (meet(b, h)) return true; return false;
 }
 // Whatever switched the physics of a thing off and forgot about it: nothing hangs in the air for longer than a few seconds. Only the host decides that, what lies still at a guest lies where the host has it.
 static int g_lost = 0;
@@ -729,14 +737,46 @@ static void watchBodies() {
     static size_t at = 0; static double told = 0; static int all = 0; static std::string what;
     if (S.host()) for (size_t n = g_all.size(), k = std::min(n, std::max<size_t>(8, n / 60)); k-- > 0;) {
         if (at >= g_all.size()) at = 0; Obj& r = *g_all[at++]; if (!r.root || (r.ci->flags & CF_NoMove) || !valid(r)) continue; if (simulating(r)) { r.body = true; r.tOff = 0; continue; }
-        if (r.owner || r.held || r.puppet || r.moving || mine(r.o) || !shouldFall(r)) { r.tOff = 0; continue; } if (!r.tOff) r.tOff = S.now; if (S.now - r.tOff < 2 || r.lost > 5) continue;
+        if (r.owner || r.held || r.puppet || r.parked || r.moving || mine(r.o) || !shouldFall(r)) { r.tOff = 0; continue; } if (!r.tOff) r.tOff = S.now; if (S.now - r.tOff < 2 || r.lost > 5) continue;
         bodyOn(r); wake(r); r.tOff = 0; r.lost++; g_lost++; r.moving = true; r.tMove = S.now; if (what.size() < 200 && what.find(r.ci->name) == std::string::npos) what += " " + r.ci->name;
     }
     all += g_lost; g_lost = 0; if (all && S.now - told > 5) { logf("%d things had no physics and would have stayed in the air:%s", all, what.empty() ? " just let go of" : what.c_str()); all = 0; what.clear(); told = S.now; }
 }
+// Heavy things (CF_Heavy) and what pushes them. A client holds them still while they rest (settle), the host while something of a client's presses on them.
+static std::vector<Box> g_press; static std::vector<Obj*> g_heavy;
+template <class F> static void spread(F touch) {                                // from what presses to what it touches, and on from there wherever touch() says so
+    for (size_t at = 0; at < g_press.size() && !g_heavy.empty();) {
+        const size_t end = g_press.size();
+        for (auto*& r : g_heavy) {
+            if (!r) continue; const FVector& p = r->last.pos; bool hit = false; Box b; bool known = false;
+            for (size_t i = at; i < end && !hit; i++) { const Box& q = g_press[i]; if (p.x < q.lo.x - 300 || p.x > q.hi.x + 300 || p.y < q.lo.y - 300 || p.y > q.hi.y + 300) continue; if (!known) { b = boxOf(r->o, 1); known = true; } hit = meet(b, q); }
+            if (!hit) continue; Obj& o = *r; r = nullptr; if (touch(o)) g_press.push_back(b);
+        }
+        at = end;
+    }
+}
+// Host: what a client has let go of is moved by its PC for a moment longer, and here nothing can stop it. It pressed the table that it was put on into the floor and tilted it, and the table jumped when the pressure was gone.
+// So a heavy thing that lies still is held still for as long as something like that touches it, and so is the heavy thing it stands on. Right after that it is a normal body again: its support may be gone.
+static void holdStill() {
+    g_press.clear(); g_heavy.clear(); static std::vector<Obj*> held; held.clear();
+    for (auto* r : g_all) {
+        if (r->owner && r->puppet && !r->held && !(r->ci->flags & CF_Push) && valid(*r)) {      // the way it goes until the next news of it counts as well
+            const FVector &a = r->last.pos, &e = r->interp ? r->p1 : a; g_press.push_back(along(boxOf(r->o, 3), {e.x - a.x, e.y - a.y, e.z - a.z}));
+        } else if (r->ci->flags & CF_Heavy && !(r->ci->flags & (CF_Carrier | CF_NoMove)) && !r->owner && !r->held && !r->puppet && r->root && (r->parked || S.now - r->tAnchor > 0.3) && valid(*r)) { g_heavy.push_back(r); if (r->parked) held.push_back(r); }
+    }
+    spread([](Obj& r) { if (!r.parked) { if (mine(r.o) || !simulating(r)) return false; r.parked = r.body = true; simulate(r.o, false); } r.tStill = S.now; return true; });
+    for (auto* r : held) if (S.now - r->tStill > 0.6) { r->parked = false; simulate(r->o, true); wake(*r); }
+}
+// Client: a cart that we push shoves aside what stands in its way, also a washer that nobody can pick up, and carries off what lies in it. Both would stand like a wall if they were held still.
+static void giveWay() {
+    g_press.clear(); g_heavy.clear(); if (g_beds.empty()) return;
+    for (auto& b : g_beds) { FVector v{}, a{}; vel(*b.cart, v, a); g_press.push_back(along({{b.lo.x - 3, b.lo.y - 3, b.lo.z - 3}, {b.hi.x + 3, b.hi.y + 3, b.hi.z - 57}}, {v.x * 0.12, v.y * 0.12, v.z * 0.12})); }      // the bed reaches 60 cm above the cart
+    for (auto* r : g_all) if (r->ci->flags & CF_Heavy && !r->held && !r->puppet && r->root && (r->parked ? !r->owner : r->owner == S.me) && valid(*r)) g_heavy.push_back(r);
+    spread([](Obj& r) { if (r.parked) claimLocal(r, false); r.tFree = S.now; return S.now - r.tAnchor < 0.3; });      // it goes on from what really moves
+}
 static void motion() {
     static double hitch = -100, was = S.now; if (S.now - was > 1) hitch = S.now; was = S.now; int lost = 0;       // after a long pause the news of the others are only just coming in
-    findBeds(); static double tSend = 0, every = 0.033; static u32 count = 0; bool sendNow = S.now - tSend >= every, talk = talking(), myStuff = false; Writer w; u32 n = 0; std::vector<Obj*> rest; stats.moving = stats.puppets = stats.held = 0; g_inHands.clear(); g_carts.clear();
+    findBeds(); if (S.host()) holdStill(); else if (S.client()) giveWay(); static double tSend = 0, every = 0.033; static u32 count = 0; bool sendNow = S.now - tSend >= every, talk = talking(), myStuff = false; Writer w; u32 n = 0; std::vector<Obj*> rest; stats.moving = stats.puppets = stats.held = 0; g_inHands.clear(); g_carts.clear();
     if (S.client()) for (auto* r : g_all) if (r->owner == S.me && (r->held || r->moving)) { myStuff = true; break; }
     auto put = [&] { if (!n) return; Writer m; m.pod(++g_moveSeq); m.pod(u16(n)); m.raw(w.b.data(), w.b.size()); broadcast(M_Move, m, false); stats.sentMove += int(n); count += n; w = Writer{}; n = 0; };
     for (size_t k = 0; k < g_all.size(); k++) {
@@ -779,7 +819,7 @@ static void motion() {
         }
         if (r.held && S.client()) r.speed = std::max(r.speed * 0.9, std::sqrt(dist2(x.pos, r.last.pos)) / std::max(S.dt, 0.004));      // what is in the hands has no velocity of its own
         if (mv) { r.last = x; r.tMove = S.now; r.moving = r.dirtyXf = true; }
-        else if (r.moving && !r.held && S.now - r.tMove > 0.3) { if (S.now - r.tBody > 2 && bodyOn(r)) { r.tBody = r.tMove = S.now; r.lost++; g_lost++; } else { r.moving = r.dirtyXf = false; rest.push_back(&r); } }
+        else if (r.moving && !r.held && S.now - r.tMove > 0.3) { if (!r.parked && S.now - r.tBody > 2 && bodyOn(r)) { r.tBody = r.tMove = S.now; r.lost++; g_lost++; } else { r.last = x; r.moving = r.dirtyXf = false; rest.push_back(&r); } }
         if (r.moving) stats.moving++;
         if (sendNow && talk && (r.dirtyXf || ((r.held || r.moving) && S.now - r.tXf > 0.25))) {     // repeat now and then: the last packet may have been lost
             r.dirtyXf = false; r.tXf = S.now; float p[3] = {float(x.pos.x), float(x.pos.y), float(x.pos.z)}; auto Q = [](double v) { return i16(std::lround(std::clamp(v, -1.0, 1.0) * 32767)); }; i16 q[4] = {Q(x.rot.x), Q(x.rot.y), Q(x.rot.z), Q(x.rot.w)};
