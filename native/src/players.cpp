@@ -15,7 +15,7 @@ void findLocal() {
 }
 
 // ---- hands
-struct Held { UObject* o; FGuid g; }; struct Left { FGuid g; double t; };
+struct Held { UObject* o; FGuid g; bool both; }; struct Left { FGuid g; double t; };
 static std::vector<Held> g_hands;                              // what the others were told we hold
 static std::vector<Left> g_left;                               // left the hands a moment ago
 static int g_quiet = 0;                                        // > 0: the mod itself changes the hands, nothing is announced
@@ -26,18 +26,19 @@ static UObject* pickup() { return pawnComp("PickupComponent"); }
 template <class F> static void eachHeld(F f) {
     UObject* c = pickup(); if (!c) return; static const FProperty* p = prop(c->cls, "PickedUpObjects"); if (!p) return;
     u8* m = reinterpret_cast<u8*>(c) + p->offset; if (*reinterpret_cast<i32*>(m + 8) <= 0) return;
-    eachSetSlot(m, p->mapLayout[3], [&](u8* e, i32) { if (UObject* o = *reinterpret_cast<UObject**>(e)) f(o); });
+    eachSetSlot(m, p->mapLayout[3], [&](u8* e, i32) { if (UObject* o = *reinterpret_cast<UObject**>(e)) f(o, e + p->mapLayout[0]); });
 }
 static UObject* attached() { UObject* c = pawnComp("PhysicsAttachComponent"); return c ? ref<UObject*>(c, "AttachedObject") : nullptr; }      // the cart we push
-bool localHolds(UObject* o) { if (!o || !G.pawn) return false; bool hit = false; eachHeld([&](UObject* h) { hit |= h == o; }); return hit || attached() == o; }
+bool localHolds(UObject* o) { if (!o || !G.pawn) return false; bool hit = false; eachHeld([&](UObject* h, u8*) { hit |= h == o; }); return hit || attached() == o; }
 
 // Claims what came into the hands and lets go of what left them. Things that stopped existing (put away, combined,
 // destroyed) and things that are new are reported by the object scan. The game sometimes swaps the actor of an object
 // while it changes hands, so what left is looked up by its id and watched for a while.
 static void syncHands() {
-    if (g_quiet || !S.live()) return; std::vector<Held> now; eachHeld([&](UObject* o) { if (alive(o)) now.push_back({o, guidOf(o)}); });
+    if (g_quiet || !S.live()) return; std::vector<Held> now; static const FProperty* grab = [] { UStruct* s = static_cast<UStruct*>(find("/Script/CashCleanerSim.InteractiveObjectPickupState")); return s ? prop(s, "bGrab") : nullptr; }();
+    eachHeld([&](UObject* o, u8* state) { if (alive(o)) now.push_back({o, guidOf(o), grab && *(state + grab->offset)}); });
     auto in = [&](const FGuid& g) { return std::any_of(now.begin(), now.end(), [&](const Held& n) { return n.g == g; }); };
-    for (auto& h : now) if (Obj* r = objects::get(h.o)) if (objects::valid(*r)) objects::claimLocal(*r, true);
+    for (auto& h : now) if (Obj* r = objects::get(h.o)) if (objects::valid(*r)) { objects::claimLocal(*r, true); if (h.both) objects::grabbed(*r); }
     for (auto& h : g_hands) if (!in(h.g)) g_left.push_back({h.g, S.now});
     g_hands.swap(now); auto& cur = g_hands;
     g_left.erase(std::remove_if(g_left.begin(), g_left.end(), [&](const Left& l) { return S.now - l.t > 3 || std::any_of(cur.begin(), cur.end(), [&](const Held& n) { return n.g == l.g; }); }), g_left.end());
@@ -47,7 +48,7 @@ static void onHandsChanged(HookCall& c) { if (c.self == G.pawn) syncHands(); }
 void dropLocal(UObject* o) {
     if (!o || !G.pawn) return; Quiet q;
     if (attached() == o) { Call c(pawnComp("PhysicsAttachComponent"), "DetachObject"); c.run(); }
-    bool in = false; eachHeld([&](UObject* h) { in |= h == o; });
+    bool in = false; eachHeld([&](UObject* h, u8*) { in |= h == o; });
     if (in) { Call c(pickup(), "Drop"); c.set("Object", o); c.setBool("CancelAim", true); c.setBool("keepState", false); c.set("Reason", u8(7)); c.setBool("combined", false); c.run(); }      // 7: Deinitialized
     g_hands.erase(std::remove_if(g_hands.begin(), g_hands.end(), [&](const Held& h) { return h.o == o; }), g_hands.end());
 }
@@ -70,7 +71,7 @@ static std::unordered_map<int, News> g_news; static std::unordered_map<int, u32>
 static bool ownPose(avatar::Pose& p) {
     UObject *cap = pawnComp("CapsuleComponent"), *cam = pawnComp("PlayerView"), *mv = pawnComp("CharacterMovement"); if (!cap) return false; const FTransform& c = worldXf(cap);
     p.feet = c.pos; p.feet.z -= ref<float>(cap, "CapsuleHalfHeight"); p.yaw = float(toRot(c.rot).yaw); if (cam) { const FTransform& v = worldXf(cam); p.eye = float(v.pos.z - p.feet.z); p.pitch = float(toRot(v.rot).pitch); }
-    bool full = attached() != nullptr; if (!full) eachHeld([&](UObject*) { full = true; }); p.flags = u8((full ? avatar::F_Carry : 0) | (mv && ref<u8>(mv, "MovementMode") == 3 ? avatar::F_Air : 0)); return true;
+    bool full = attached() != nullptr; if (!full) eachHeld([&](UObject*, u8*) { full = true; }); p.flags = u8((full ? avatar::F_Carry : 0) | (mv && ref<u8>(mv, "MovementMode") == 3 ? avatar::F_Air : 0)); return true;
 }
 static void wPose(Writer& w, int id, u32 t, const avatar::Pose& p) {
     float f[3] = {float(p.feet.x), float(p.feet.y), float(p.feet.z)}; w.u8_(u8(id)); w.pod(t); w.raw(f, 12); w.pod(u16(std::lround(p.yaw * (65536 / 360.0)) & 0xFFFF)); w.pod(i16(std::lround(std::clamp(p.pitch, -90.0f, 90.0f) * 100))); w.u8_(u8(std::clamp(p.eye, 0.0f, 255.0f))); w.u8_(p.flags);
@@ -114,7 +115,7 @@ static void stepAside() {
     }
 }
 void clearAfterLoad() {
-    if (!G.pawn) return; Quiet q; std::vector<UObject*> v; eachHeld([&](UObject* o) { v.push_back(o); }); if (UObject* a = attached()) v.push_back(a); for (auto* o : v) dropLocal(o);
+    if (!G.pawn) return; Quiet q; std::vector<UObject*> v; eachHeld([&](UObject* o, u8*) { v.push_back(o); }); if (UObject* a = attached()) v.push_back(a); for (auto* o : v) dropLocal(o);
     if (UObject* inv = pawnComp("InventoryComponent")) { auto& s = ref<TArr<FGuid>>(inv, "Slots"); std::vector<FGuid> ids(s.data, s.data + std::max(s.num, 0)); for (auto& g : ids) { Call c(inv, "Remove"); c.set("UniqueID", g); c.setBool("silent", true); c.run(); } progress::fire(inv, "OnSlotsChangedEvent", [](Call& c) { c.set("Component", c.obj); }); logf("hands emptied: %d things, inventory %d -> %d", int(v.size()), int(ids.size()), s.num); }
     stepAside();
 }

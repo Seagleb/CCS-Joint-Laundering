@@ -14,11 +14,12 @@ enum XfFlag : u8 { X_Sim = 1, X_Frozen = 2, X_Held = 4, X_Moving = 8 };
 struct Obj {
     UObject* o = nullptr; i32 idx = 0, serial = 0; FGuid g; ClassInfo* ci = nullptr; UObject* root = nullptr;
     u32 seen = 0; u8 owner = 0; bool held = false; bool puppet = false; bool moving = false; bool dirtyXf = false; bool blockedBefore = false; bool news = false;       // news: found between two scans, the next one tells the others. Until then nothing may be sent about it: the host would not know it and have it deleted
-    FTransform last, auth, anchor; FVector home; double tHome = 0, tAnchor = -100, tMove = -100, tTouch = -100, tClaim = -100, tFree = -100, tFast = -100, tFix = -100, tXf = -100, tMade = -100, born = 0;       // tMade: when it came into being on this PC, not through a message
+    FTransform last, auth, anchor; FVector home; double tHome = 0, tShake = -100, tAnchor = -100, tMove = -100, tTouch = -100, tClaim = -100, tFree = -100, tFast = -100, tFix = -100, tXf = -100, tMade = -100, born = 0;       // tMade: when it came into being on this PC, not through a message
     bool interp = false; FVector p0, p1; FQuat q0, q1; double t0 = 0, t1 = 0;
     bool restPending = false; u8 restFlags = X_Sim; double tRest = 0; u32 restSeq = 0; u8 restFrom = 255;
     u64 part[P_COUNT] = {}; std::vector<FGuid> inner; double tSent = -100, quiet = -100; u64 hostHash = 0; u32 fixes = 0;
     float busy = 0; double speed = 0; u8 stubborn = 0; bool parked = false;                       // parked: client only, held still at the host's position without physics
+    bool body = false; double tBody = -100, tOff = 0; u8 lost = 0;                                // body: it has had physics here, so it can fall (what belongs to the building never has any) / last looked at in the hands / without physics since / how often it had to be switched on
 };
 namespace objects {
 void init(); void reset(); void shutdown(); void tick(); void onPeerLive(Peer& p); void onPeerGone(const Peer& p); void beforeSave(); void afterSave(); void onLive();
@@ -30,6 +31,7 @@ const std::vector<FGuid>& inHands();              // everything that somebody ho
 const std::vector<FGuid>& carts();                // everything that can be pushed
 void claimLocal(Obj& r, bool held);               // the local player takes / keeps control
 void releaseLocal(Obj& r);                        // let go: still ours until it rests
+void grabbed(Obj& r);                             // both hands hold it: that works by its physics, see there
 bool applying();                                  // the mod itself is changing something right now
 bool inCharge(UObject* o);                        // this PC moves it, so what it does by itself (fall apart, take in what lies near it) happens here
 void sayRest(Obj& r);                             // host: tell everybody how it lies there now

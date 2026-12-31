@@ -64,8 +64,15 @@ HOW IT WORKS
 - The pause menu does not stop the game while others are playing.
 
 
+NEW IN 1.2
+- Fixed: cash that stayed floating in the air. Version 1.1 was meant to fix
+  that, but it still happened when somebody took several things in both
+  hands, when the box under something was taken away, and when a guest
+  unfroze something with the freeze gun.
+- What hangs in the air in your save falls down when you load it.
+
+
 NEW IN 1.1
-- Cash no longer stays floating in the air where nobody can take it.
 - What another player puts into a box, bag or crate shows at once. It no
   longer has to be closed and opened first.
 - Guests see new calls, messages, chats, orders and product news.
@@ -101,7 +108,8 @@ IF SOMETHING GOES WRONG
   again. The host's world is the one that counts.
 - A log of the mod is in the game's folder, in
   CashCleanerSimulator\Binaries\Win64\ue4ss\Mods\CashCleanerCoop\coop.log
-  Both players' logs help to find a mistake.
+  Both players' logs help to find a mistake. Copy them before you start the
+  game again: every start begins a new one.
 
 
 The mod is loaded by UE4SS 4.0.0 (https://github.com/UE4SS-RE/RE-UE4SS),

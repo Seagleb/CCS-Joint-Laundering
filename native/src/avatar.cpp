@@ -122,7 +122,7 @@ static bool handle(int id, const Av& a, const FVector& from, FVector& at, FVecto
 }
 
 // ---- building
-static void drop(Av& a) { if (a.ok()) { Call c(a.actor, "K2_DestroyActor"); c.run(); } a.actor = a.arms = a.label = nullptr; std::fill(a.part, a.part + FP_COUNT, nullptr); std::fill(a.low, a.low + 4, nullptr); a.placed = false; a.hold[0] = a.hold[1] = 0; }
+static void drop(Av& a) { if (a.ok()) { { Call c(a.actor, "K2_DestroyActor"); c.run(); } settled(); } a.actor = a.arms = a.label = nullptr; std::fill(a.part, a.part + FP_COUNT, nullptr); std::fill(a.low, a.low + 4, nullptr); a.placed = false; a.hold[0] = a.hold[1] = 0; }
 static bool build(int id, Av& a) {
     static UObject* gs = find("/Script/Engine.Default__GameplayStatics"); UObject* cls = find("/Script/Engine.Actor"); if (!gs || !cls || !G.pawn || !ready()) return false;
     a.curl[0] = a.curl[1] = -999; for (auto& b : a.bent) b[0] = b[1] = -999; for (auto& q : a.root) q = {0, 0, 0, 0}; a.nodded[0] = a.nodded[1] = {0, 0, 0, 0}; FTransform t; t.pos = a.at.feet; { Call c(gs, "BeginDeferredActorSpawnFromClass"); c.set("WorldContextObject", G.pawn); c.set("ActorClass", cls); c.set("SpawnTransform", t); c.set("CollisionHandlingOverride", u8(1)); c.run(); a.actor = c.ret<UObject*>(); } if (!a.actor) return false;

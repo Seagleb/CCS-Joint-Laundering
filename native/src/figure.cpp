@@ -79,6 +79,10 @@ UObject* copyOf(UObject* ctx, UObject* base) {
 static UObject* dynamic(UObject* ctx, const char* path) { UObject* base = findOrLoad(path); if (!base) logf("the game has no %s", path); return copyOf(ctx, base); }
 void paint(UObject* mat, const char* param, const Rgb& c) { Call v(mat, "SetVectorParameterValue"); v.set("ParameterName", name(param)); v.set("Value", c); v.run(); }
 static void give(UObject* mat, const char* param, UObject* tex) { Call s(mat, "SetTextureParameterValue"); s.set("ParameterName", name(param)); s.set("Value", tex); s.run(); }
+// Waits until the drawing thread has done everything it was told to do. It paints with the materials that the game thread names, and nothing keeps those alive but the objects that use them: when the game
+// cleans up its memory before the thread is done, the material is gone and the game crashes (FMaterialInstanceResource::GetFallback, the parent has no proxy any more).
+static void drawn(UObject* ctx, UObject* rt) { static UObject* lib = find("/Script/Engine.Default__KismetRenderingLibrary"); if (!lib || !ctx || !rt) return; Call c(lib, "ReadRenderTargetRawPixel"); c.set("WorldContextObject", ctx); c.set("TextureRenderTarget", rt); c.run(); }
+void settled() { for (auto& e : g_tex) if (e.second.ok()) { drawn(G.world, e.second.o); return; } }
 // A picture from the disk has no smaller versions of itself and would flicker from a distance. A render target makes them when a material is painted into it.
 static UObject* texture(UObject* ctx, const char* file, bool srgb) {
     Tex& t = g_tex[file]; if (t.ok()) return t.o; t = {}; static UObject* lib = find("/Script/Engine.Default__KismetRenderingLibrary"); if (!lib) return nullptr; UObject *pic = nullptr, *rt = nullptr;
@@ -87,9 +91,10 @@ static UObject* texture(UObject* ctx, const char* file, bool srgb) {
     { Call c(lib, "CreateRenderTarget2D"); c.set("WorldContextObject", ctx); c.set("Width", i32(8)); c.set("Height", i32(8)); c.set("Format", u8(srgb ? 3 : 2)); c.set("ClearColor", Rgb{0, 0, 0, 1}); c.setBool("bAutoGenerateMipMaps", true); c.run(); rt = c.ret<UObject*>(); } if (!rt) return nullptr;
     ref<u8>(rt, "Filter") = 3; ref<u8>(rt, "LODGroup") = 3; ref<u8>(rt, "MipsSamplerFilter") = 1;                      // default filter of the group Character: sharp at flat angles
     { Call c(lib, "ResizeRenderTarget2D"); c.set("TextureRenderTarget", rt); c.set("Width", w); c.set("Height", h); c.run(); }
-    { Call c(lib, "ReadRenderTargetRawPixel"); c.set("WorldContextObject", ctx); c.set("TextureRenderTarget", rt); c.run(); }      // waits until the drawing thread has made the new size, otherwise the picture would be painted for the old one
+    drawn(ctx, rt);                                                             // it has to make the new size first, otherwise the picture would be painted for the old one
     UObject* brush = dynamic(ctx, "/Interchange/gltf/MaterialInstances/MI_Unlit_Opaque.MI_Unlit_Opaque"); if (!brush) return nullptr; give(brush, "BaseColorTexture", pic); paint(brush, "BaseColorFactor", {g_paint, g_paint, g_paint, 1});
     { Call c(lib, "DrawMaterialToRenderTarget"); c.set("WorldContextObject", ctx); c.set("TextureRenderTarget", rt); c.set("Material", brush); c.run(); }
+    drawn(ctx, rt);                                                             // nobody but us knows the brush
     t = {rt, rt->index, ensureSerial(rt)}; return rt;
 }
 UObject* material(UObject* actor, int player) {

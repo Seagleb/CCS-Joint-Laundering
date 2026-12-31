@@ -13,6 +13,7 @@ bool has(int piece);                                           // a model may co
 Rgb color(int player);                                         // linear light
 UObject* comp(UObject* actor, const char* cls, UObject* parent, const FVector& at = {}, const FRotator& rot = {}, const FVector& scale = {1, 1, 1});     // a new component without collision
 UObject* material(UObject* actor, int player);                 // null = the game's material or a picture is missing
+void settled();                                                // after a figure was taken away: waits until nothing is drawn with its material any more
 UObject* piece(UObject* actor, UObject* parent, int i, UObject* material, int half = 0);      // half 1: the lower half of a limb that bends; it has its own origin at the elbow or knee
 bool soft(int piece);                                          // a sleeve or trouser leg that bends. It is modelled on a limb that hangs straight down
 double half(int piece);                                        // its length down to the elbow or knee

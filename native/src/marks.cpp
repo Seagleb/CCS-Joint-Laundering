@@ -69,7 +69,7 @@ void tick() {                                                                   
 // ---- the freeze gun
 static void pinned(HookCall& c) {
     if (!S.live() || objects::applying() || policy::visual(c.self)) return; Obj* r = objects::adopt(c.self); if (!r) return;
-    if (S.host()) { if (S.anyLive() && !r->puppet && !r->held) objects::sayRest(*r); }
+    if (S.host()) { if (S.anyLive() && !r->held) objects::sayRest(*r); }
     else if (r->owner != S.me || !(r->held || r->moving)) policy::askHost(c.self, c.fn, c.parms);      // what is still ours is told when it rests
 }
 void init() { on(M_Mark, hMark); }
