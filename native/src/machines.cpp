@@ -10,7 +10,7 @@ static const Row T[] = {
     {"BP_BigWasher", "HHH", "", "", "", "UpdateCoins UpdateWashingMode UpdateCanisterIndicator RecalculateCoins UpdateInteraction"},
     {"BP_Dryer", "HHH", "", "", "StartBlowing", ""},
     {"BP_Furnace", "HMH", "", "", "StartFurnaceCycle StopFurnaceCycle", ""},
-    {"BP_Conveyor", "HHH", "", "MoveObjects ProcessObjectExtraction", "EnableHighlightObject", ""},
+    {"BP_Conveyor", "HHH", "", "MoveObjects ProcessObjectExtraction", "", ""},      // its lights: see Belt
     {"BP_ConveyorComputer BP_Basketball BP_ModifierVolume BP_FurnaceDryerVolume BP_BalloonManager BP_MortarBase BP_UnlockComputer BP_ObjectiveScreen BP_BigLog", "HHH", "", "", "", ""},
     {"BP_PneumaticMail", "HHH", "UpdateTravelingCapsule=L", "Run", "Launch", ""},
     {"BP_MoneyPig", "HHH", "", "", "VisulizeGoalAchived", "UpdateCounters"},
@@ -42,6 +42,8 @@ static bool fill(Rule& r) {
 }
 void setup(ClassInfo& i) {
     Rule& r = rule(i); if (!fill(r) && hasLid(i.cls)) r.press = Run::Local;
+    for (const char* n : {"BP_MoneyPile_C", "BP_CoinPile_C", "BP_MoneyPackPile_C"}) if (i.name == n) r.owned = {"CheckOverlaps", "CheckComposition"};
+    if (i.name == "BP_MoneyCoinStack_C") r.owned = {"CheckSplit"};
     if (i.name == "BP_Workbench_C") bench::setup(i); carrier::setup(i);
     if (i.name.rfind("BP_UVLamp", 0) == 0) { if (FProperty* p = prop(i.cls, "bLightEnabled")) i.save.push_back(p); r.commit = {"ToggleLight"}; }      // the game keeps it in a state part of its own
 }
@@ -51,13 +53,44 @@ static void drying(bool on) {                                                  /
     auto* c = static_cast<UClass*>(find("/Script/CashCleanerSim.InteractiveObjectGlobalModifier")); if (!c) return;
     for (i32 i = 0; i < objectCount(); i++) { UObject* o = byIndex(i); if (o && isA(o, c) && !(o->flags & 0x30) && o != c->cdo && alive(o)) tickOn(o, on); }
 }
-void reset() { bench::reset(); carrier::reset(); }
+
+// The conveyor puts a light on everything that lies on it: green is right for the tracked quest, red is wrong. Each PC would judge a thing once, when it gets there, and remember that. A guest did so before the thing was complete
+// (red light on the right goods), and its lights stayed when the goods were gone. So guests show the lights of the host, and play the same buzzer.
+struct Belt { std::vector<std::pair<FGuid, u8>> on; u8 noise = 0; };
+static std::unordered_map<FGuid, Belt, GuidHash> g_belts; static double g_beltT = 0;                      // host: what the others know / client: what the host said
+template <class F> static void eachBelt(F f) { for (size_t i = 0; i < objects::all().size(); i++) { Obj& r = *objects::all()[i]; if (r.ci->name == "BP_Conveyor_C" && objects::valid(r)) f(r); } }
+static Belt beltOf(UObject* o) {
+    Belt b; b.noise = u8(getBool(o, "bIsDenyLoopPlaying") | getBool(o, "bDenySoundPlaying") << 1); FProperty* p = prop(o->cls, "ValidatedObjects"); auto& l = ref<TArr<UObject*>>(o, "Lights"); if (!p) return b;
+    for (i32 i = 0; i < l.num; i++) { UObject* x = l[i] && alive(l[i]) ? ref<UObject*>(l[i], "OwnerObject") : nullptr; Obj* r = x && alive(x) ? objects::get(x) : nullptr; if (!r || !objects::valid(*r)) continue; auto* v = static_cast<u8*>(mapFind(&p->at<u8>(o), p, &x)); b.on.push_back({r->g, u8(v && *v)}); }
+    std::sort(b.on.begin(), b.on.end(), [](auto& x, auto& y) { return memcmp(&x.first, &y.first, sizeof(FGuid)) < 0; }); return b;
+}
+static Writer beltMsg(const FGuid& g, const Belt& b) { Writer w; w.u8_(5); w.pod(g); w.u8_(b.noise); w.var(b.on.size()); for (auto& x : b.on) { w.pod(x.first); w.u8_(x.second); } return w; }
+static void showBelt(UObject* o, const Belt& b) {
+    FProperty* p = prop(o->cls, "ValidatedObjects"); if (!p) return; void* map = &p->at<u8>(o); std::vector<std::pair<UObject*, u8>> v; for (auto& x : b.on) if (Obj* r = objects::get(x.first)) if (objects::valid(*r)) v.push_back({r->o, x.second});
+    size_t have = 0, same = 0; eachSetSlot(map, p->mapLayout[3], [&](u8* e, i32) { have++; for (auto& x : v) if (x.first == *reinterpret_cast<UObject**>(e) && x.second == e[p->mapLayout[0]]) same++; });
+    if (have != same || same != v.size()) { Writer w; w.var(v.size()); for (auto& x : v) { w.value(p->a, &x.first); w.value(p->c, &x.second); } Reader r(w.b.data(), w.b.size()); r.value(p, map); Call c(o, "UpdateLights"); c.run(); }
+    if (getBool(o, "bIsDenyLoopPlaying") != bool(b.noise & 1)) { Call c(o, "PlayDenyLoopSound"); c.setBool("IsPlaying", b.noise & 1); c.run(); }
+}
+static void beltTick() {
+    if (S.now - g_beltT < 0.1 || (S.host() && !S.anyLive())) return; g_beltT = S.now;
+    eachBelt([](Obj& r) {
+        if (S.client()) { auto it = g_belts.find(r.g); if (it != g_belts.end()) showBelt(r.o, it->second); return; }
+        Belt b = beltOf(r.o); Belt& old = g_belts[r.g]; if (b.noise == old.noise && b.on == old.on) return; old = b; objects::flushNow(); broadcast(M_Machine, beltMsg(r.g, b));
+    });
+}
+void hMachine(Peer&, Reader& r) {                                              // 5: a conveyor
+    if (!S.client()) { r.p = r.e; return; } FGuid g = r.pod<FGuid>(); Belt b; b.noise = r.u8_(); u64 n = r.var(); for (u64 i = 0; i < n && !r.bad; i++) { FGuid x = r.pod<FGuid>(); b.on.push_back({x, r.u8_()}); } if (r.bad) return;
+    Belt& old = g_belts[g]; const bool buzz = b.noise & 2 && !(old.noise & 2); old = b; Obj* o = objects::get(g); if (!o || !objects::valid(*o)) return; showBelt(o->o, b);
+    if (buzz) { Call c(o->o, "PlayDeniedSound"); TArr<UObject*> one{&o->o, 1, 1}; if (c.fn) { c.setCopy("Interactive Objects", &one); c.run(); } }      // something wrong was thrown out
+}
+
+void reset() { bench::reset(); carrier::reset(); g_belts.clear(); g_beltT = 0; }
 void shutdown() { bench::shutdown(); carrier::reset(); if (S.client() && G.ok()) drying(true); }
 void onStart() { bench::onStart(); if (S.client()) drying(false); }
-void tick() { bench::tick(); carrier::tick(); }
-void onPeerLive(Peer& p) { bench::onPeerLive(p); carrier::onPeerLive(p); }
+void tick() { bench::tick(); carrier::tick(); beltTick(); }
+void onPeerLive(Peer& p) { bench::onPeerLive(p); carrier::onPeerLive(p); eachBelt([&](Obj& r) { send(p, M_Machine, beltMsg(r.g, beltOf(r.o))); }); }
 static void showConveyor(UObject* o) {
-    bool on = getBool(o, "bActive"); tickOn(o, on); { Call c(o, "CheckHighlightObjects"); c.run(); }
+    bool on = getBool(o, "bActive"); tickOn(o, on); { Call c(o, "UpdateLights"); c.run(); }
     for (auto* k : objects::all()) if (k->ci->name == "BP_ConveyorComputer_C" && objects::valid(*k) && ref<UObject*>(k->o, "Conveyor") == o) {      // the lamp on its screen
         UObject* w = ref<UObject*>(k->o, "Widget"); if (!w) continue; Call g(w, "GetWidget"); g.run(); UObject* s = g.ret<UObject*>(); UFunction* f = s ? func(s->cls, "SetPushed") : nullptr; if (!f || !f->childProps) continue;
         Call p(s, "SetPushed"); p.setBool(str(f->childProps->name), on); p.run();
@@ -76,5 +109,4 @@ void afterState(Obj& r, u32 mask) {
 }
 bool customInner(Obj& r, const std::vector<FGuid>& next, const std::vector<FGuid>&, const std::vector<FGuid>&) { return bench::customInner(r, next); }
 bool customData(Obj& r, u32, TArr<FInstancedStruct>& data) { return bench::customData(r, data); }
-void hMachine(Peer&, Reader&) {}
 }

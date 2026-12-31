@@ -1,7 +1,8 @@
 // Development aid of the progress module, reached from Lua with package.loadlib(DLL, "coop_progress")(what, ...).
 //   trace <pattern,pattern,...>   log every call of the UFunctions whose path contains one of the patterns ("!x" = leave out)
 //   traceoff                      stop that (also removes all other hooks, so only use it without a session)
-//   get <subsystem number> <property>   exported value;   time   ticks of the game clock, paused, flow state
+//   get <subsystem number or object path or class path (its first instance)> <property>   exported value;   time   ticks of the game clock, paused, flow state
+//   set <like get> <property> <value as Unreal writes it>
 //   call <subsystem number or object path or class path (its first instance)> <function> [name=value ...]   values as Unreal writes them; gives back what comes out
 //   counts                        how often each traced function was called since the last "counts"
 #include "progress_int.h"
@@ -42,7 +43,7 @@ static std::string trace(const std::string& pats, int max) {
     return std::to_string(n) + " functions traced, hooks " + std::to_string(hookCount());
 }
 static std::string counts() { std::vector<std::pair<int, std::string>> v; for (auto& k : g_tr) if (k.second.total) { v.push_back({k.second.total, k.second.nm}); k.second.total = 0; k.second.n = 0; } std::sort(v.rbegin(), v.rend()); std::string r; for (auto& k : v) r += std::to_string(k.first) + " " + k.second + "\n"; return r; }
-static std::string get(int s, const std::string& pn) { UObject* o = sub(Sub(s)); FProperty* p = o ? prop(o->cls, pn) : nullptr; if (!p) return "?"; std::u16string t; exportText(p, reinterpret_cast<u8*>(o) + p->offset, t); return toU8(t.data(), t.size()); }
+static std::string get(UObject* o, const std::string& pn) { FProperty* p = o ? prop(o->cls, pn) : nullptr; if (!p) return "?"; std::u16string t; exportText(p, reinterpret_cast<u8*>(o) + p->offset, t); return toU8(t.data(), t.size()); }
 static std::string props(const std::string& cls) {          // saved properties of a class; the others in brackets
     auto* c = static_cast<UStruct*>(findOrLoad(cls)); std::string a, b; for (; c && objName(c) != "Object"; c = c->super) for (FField* f = c->childProps; f; f = f->next) { auto* p = static_cast<FProperty*>(f); PT t = ptype(p); if (t == PT::Multicast || t == PT::Delegate) continue; std::string n = str(p->name); if (t == PT::Struct) n += ":" + objName(p->strct); (p->pflags & CPF_SaveGame ? a : b) += " " + n; }
     return a + "  [" + b + "]";
@@ -67,7 +68,8 @@ extern "C" __declspec(dllexport) int coop_progress(lua_State* s) {
     if (w == "trace") { std::string p = l.str(); r = progress::trace(p, int(l.integer())); }
     else if (w == "traceoff") { unhookAll(); progress::g_tr.clear(); progress::g_depth = 0; r = "off"; }
     else if (w == "counts") r = progress::counts();
-    else if (w == "get") { int k = int(l.integer()); r = progress::get(k, l.str()); }
+    else if (w == "get") { UObject* o = progress::someone(l.str()); r = progress::get(o, l.str()); }
+    else if (w == "set") { UObject* o = progress::someone(l.str()); std::string f = l.str(); FProperty* p = o ? prop(o->cls, f) : nullptr; r = p && importText(p, reinterpret_cast<u8*>(o) + p->offset, toU16(l.str())) ? "ok" : "cannot set " + f; }
     else if (w == "call") { UObject* o = progress::someone(l.str()); std::string f = l.str(); r = progress::callFn(o, f, l); }
     else if (w == "advance") { i64 iv = l.integer() * 10000000; float d = float(l.number()); Call c(progress::sub(progress::STime), "AdvanceGameTime"); c.set("interval", iv); c.set("Duration", d); c.run(); }
     else if (w == "props") r = progress::props(l.str());

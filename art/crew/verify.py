@@ -1,4 +1,4 @@
-﻿"""Check the actual packed GLB and PNG handoff."""
+"""Check the actual packed GLB and PNG handoff."""
 import json,struct,io
 from PIL import Image
 import numpy as np
@@ -24,41 +24,13 @@ for name,ref in [('basecolor',pbr['baseColorTexture']),('orm',mat['occlusionText
   assert np.array_equal(np.array(original.convert('RGB')),np.array(embedded.convert('RGB'))),name
 assert len(json.load(open('palette.json')))==8
 origins={'Hips':(0,1.025,0),'Torso':(0,.92,0),'Head':(0,1.55,0)}
+origins['Hood']=origins['Head'];origins['Waist']=origins['Hips']
 for s,sign in [('L',1),('R',-1)]:
  origins['Sleeve'+s]=(.191*sign,1.46,.007)
- for key,z in [('Thigh',.88),('Shin',.48),('Foot',.1)]:origins[key+s]=(.095*sign,z,0)
+ for key,z in [('Thigh',.88),('Foot',.1)]:origins[key+s]=(.095*sign,z,0)
 assert len(a['nodes'])==11 and set(origins)=={n['name'] for n in a['nodes']}
-from scipy.spatial.transform import Rotation
-def belt_clearance(xyz,f):
- # Work in centimetres with +Y up and +Z forward, just as exported.
- # Intersect every crossing mesh edge with the actual 32-sided top rim.
- hip=np.array(origins['Hips'])*100
- q=xyz*100-hip
- faces=f[(q[f,1].min(1)<12)]
- edges=np.unique(np.sort(np.c_[faces.ravel(),np.roll(faces,1,1).ravel()],1),axis=0)
- t=np.arange(32)*np.pi/16
- ring=np.column_stack([np.sin(t),np.cos(t)])
- ring=np.sign(ring)*abs(ring)**.81*[15.68,12.8]+[0,.42]
- d=np.roll(ring,-1,0)-ring
- norm=np.column_stack([-d[:,1],d[:,0]])/np.linalg.norm(d,axis=1)[:,None]
- bound=(ring*norm).sum(1)
- worst=(-1000,)
- for pitch in range(-2,30):
-  for roll in (-2,0,2):
-   for twist in (-8,0,8):
-    pts=Rotation.from_euler('xzy',[pitch,-roll,twist],degrees=True).apply(q)
-    a,b=pts[edges].transpose(1,0,2)
-    use=(a[:,1]>.9)!=(b[:,1]>.9)
-    a=a[use];d=b[use]-a
-    outline=a+d*((.9-a[:,1])/d[:,1])[:,None]
-    assert len(outline)>40
-    gaps=outline[:,[0,2]]@norm.T-bound
-    i,j=np.unravel_index(gaps.argmax(),gaps.shape)
-    worst=max(worst,(gaps[i,j],pitch,roll,twist,*outline[i]))
- print('Belt minimum margin cm and pose',np.round((-worst[0],*worst[1:4]),3))
- return worst[0]
-
-count=0;bad=0
+count=bad=0
+data={}
 for node in a['nodes']:
  name=node['name'];assert np.allclose(origins[name],node['translation']) and not {'scale','matrix','rotation','children'}.intersection(node)
  p,=a['meshes'][node['mesh']]['primitives']
@@ -68,85 +40,189 @@ for node in a['nodes']:
  f=arr(p['indices']).reshape(-1,3);count+=len(f)
  xyz=v+node['translation']
  assert xyz[:,1].min()>=-1e-6 and xyz[:,1].max()<=1.93
- if name.startswith('Sleeve'):
-  # Sample the actual inner wall segments and allow for the
-  # chord between adjacent samples. This catches any lining breakthrough.
-  tri=v[f]*100
-  lo=tri.reshape(-1,3);hi=np.roll(tri,1,axis=1).reshape(-1,3)
-  assert 17 < -v[:,1].min()*100 < 19
-  def wall_radius(depth):
-   use=(lo[:,1]<-depth)&(hi[:,1]>=-depth)
-   a0=lo[use];d0=hi[use]-a0
-   pts=a0+((-depth-a0[:,1])/d0[:,1])[:,None]*d0
-   assert len(pts)>=64
-   # Conservative allowance for a chord of the 32-sided inner ring.
-   return np.linalg.norm(pts[:,[0,2]],axis=1).min()*np.cos(np.pi/32)
-  clear=[wall_radius(depth) for depth in np.linspace(9,15,61)]
-  opening=wall_radius(18)
-  print(name,'radius at 13 / 18 cm',round(wall_radius(13),3),round(opening,3))
-  assert opening>=6.9
-  print(name,'conservative wall radius cm',round(min(clear),3))
-  assert min(clear)>=8.6
- if name.startswith('Thigh'):
-  sign=1 if name.endswith('L') else -1
-  outside=sign*xyz[(xyz[:,1]>.64)&(xyz[:,1]<.77),0]
-  assert outside.min()>=-.005 and outside.max()>.20
+ follow=arr(p['attributes']['TEXCOORD_1'])[:,0] if 'TEXCOORD_1' in p['attributes'] else None
+ if name.startswith(('Sleeve','Thigh','Hood','Waist')):
+  assert follow is not None and follow.min()==0 and follow.max()==1 and len(v)<=2500
+ data[name]=(xyz*100,n,f,follow)
  if name.startswith('Foot'):assert abs(xyz[:,1].min())<1e-6
- if name=='Torso':assert belt_clearance(xyz,f)<0
- if name in ('Torso','Hips'):
-  # Also measure where triangles cross the boundary planes.
-  points=[xyz[(xyz[:,1]>=.95)&(xyz[:,1]<=1.4)]]
-  e=xyz[f].reshape(-1,3);q=xyz[np.roll(f,1,1)].reshape(-1,3)
-  for z in [.95,1.4]:
-   k=(e[:,1]<z)&(q[:,1]>=z);s=e[k];d=q[k]-s
-   points.append(s+d*((z-s[:,1])/d[:,1])[:,None])
-  r=np.vstack(points)
-  print(name,'extrema in cm',r.min(0)*100,r.max(0)*100)
-  bad+=int((abs(r[:,0])>.17501).sum()+(r[:,2]>.17001).sum()+(r[:,2]<-.16001).sum())
  delta=uv[f[:,1:]]-uv[f[:,0,None]]
  det=np.linalg.det(delta)
  tri=v[f];area=np.linalg.norm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]),axis=1)
  nd=sum(abs(det)<1e-13);ng=sum(area<1e-12)
  nt=sum(abs(np.linalg.norm(t[:,:3],axis=1)-1)>.001)
- print(name,len(f),'degenerate uv / faces / bad tangents',nd,ng,nt)
+ print(name,len(f),len(v),'degenerate uv / faces / bad tangents',nd,ng,nt)
  bad+=nd+ng+nt
 print(count,'triangles. Issues',bad)
-assert count<=30000 and bad==0
+assert count<=36000 and bad==0
 
 
-# Compare the interpolated normals at actual edge/triangle crossings
-# along both upper armholes. The interval excludes the inside facing.
-def surface(name):
- node=next(k for k in a['nodes'] if k['name']==name)
- prim=a['meshes'][node['mesh']]['primitives'][0]
- v=arr(prim['attributes']['POSITION'])+node['translation']
- n=arr(prim['attributes']['NORMAL'])
- f=arr(prim['indices']).reshape(-1,3)
- f=f[(v[f,1].max(1)>1.39)&(abs(v[f,0]).max(1)>.128)]
- return v,n,f
-def jump(aa,bb):
- v,n,f=aa
- u,m,g=bb
- edges=np.unique(np.sort(np.c_[f.ravel(),np.roll(f,1,axis=1).ravel()],axis=1),axis=0)
- low=u[g].min(1);high=u[g].max(1)
- for i,j in edges:
-  p,q=v[[i,j]]
-  hit=g[((low<=np.maximum(p,q))&(high>=np.minimum(p,q))).all(1)]
-  if not len(hit):continue
-  o=u[hit[:,0]]
-  lhs=np.stack((u[hit[:,1]]-o,u[hit[:,2]]-o,np.broadcast_to(p-q,o.shape)),2)
-  good=abs(np.linalg.det(lhs))>1e-11
-  for (r,s,t),tri in zip(np.linalg.solve(lhs[good],(p-o)[good,:,None])[:,:,0],hit[good]):
-   if r<0 or s<0 or r+s>1 or not 0<=t<=1:continue
-   x,y,z=p+(q-p)*t
-   if y<1.39 or abs(x)<.135:continue
-   n1=n[i]*(1-t)+n[j]*t
-   n2=np.array([1-r-s,r,s])@m[tri]
-   yield np.degrees(np.arccos(np.clip(n1@n2/np.linalg.norm(n1)/np.linalg.norm(n2),-1,1)))
+from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+def largest_surface(edge,size):
+ graph=coo_matrix((np.ones(len(edge)),edge.T),shape=(size,size))
+ _,group=connected_components(graph,directed=False)
+ return group==np.bincount(group).argmax()
 
-chest=surface('Torso')
-for side in ['SleeveL','SleeveR']:
- arm=surface(side)
- jumps=[*jump(chest,arm),*jump(arm,chest)]
- print(side,'rest seam angles in degrees, median / max',np.percentile(jumps,[50,100]).round(2))
- assert len(jumps)>60 and max(jumps)<3
+for name,(pos,n,f,w) in data.items():
+ if w is None:continue
+ parent='Hips' if name.startswith('Thigh') else 'Torso'
+ target,ns,faces,_=data[parent]
+ edge=np.flatnonzero(w==0)
+ dist,matches=cKDTree(target).query(pos[edge])
+ error=np.linalg.norm(n[edge]-ns[matches],axis=1)
+ print(name,'seam corners, worst mm / normal delta',len(edge),round(max(dist)*10,6),round(max(error),6))
+ assert max(dist)<.0001 and max(error)<.001
+ # Compare boundary segments too, including the duplicated atlas cut.
+ a0,b0=f.ravel(),np.roll(f,1,axis=1).ravel()
+ seg=(w[a0]==0)&(w[b0]==0)
+ a0,b0=a0[seg],b0[seg]
+ assert len(a0)=={'Hood':48,'Waist':48,'Sleeve':32,'Thigh':28}[name.rstrip('LR')]
+ ea,eb=faces.ravel(),np.roll(faces,1,axis=1).ravel()
+ for i,j in zip(a0,b0):
+  hit=np.linalg.norm(target[ea]-pos[i],axis=1)<.0001
+  assert np.min(np.linalg.norm(target[eb[hit]]-pos[j],axis=1))<.0001
+ pivot=np.array(origins[name])*100
+ angles={'Hood':[-55,55],'Waist':[-2,29],'Sleeve':[-35,35,80],'Thigh':[-40,110]}[name.rstrip('LR')]
+ for pitch in angles:
+  for roll in ([-5,5] if name=='Hood' else [-2,2] if name=='Waist' else [-10,9,13,30] if name.startswith('Sleeve') else [0]):
+   for twist in ([-8,8] if name=='Waist' else [0]):
+    rot=Rotation.from_euler('xzy',[pitch,roll,twist],degrees=True).as_rotvec()
+    posed=Rotation.from_rotvec(rot*w[:,None]).apply(pos-pivot)+pivot
+    assert np.max(np.linalg.norm(posed[edge]-target[matches],axis=1))<.0001
+ if name.startswith(('Sleeve','Thigh')):
+  sleeve=name.startswith('Sleeve')
+  depth=pivot[1]-pos[:,1]
+  assert (w[depth>=(20 if sleeve else 27)]==1).all()
+  middle,reach,gap=(30.3,10,1.5) if sleeve else (40,13,2)
+  run=depth[f]
+  span=run[(run.min(1)<middle+reach-.0001)&(run.max(1)>middle-reach+.0001)]
+  assert np.ptp(span,axis=1).max()<gap+.0001
+  if sleeve:
+   tri=(pos-pivot)[f]
+   low,high=tri.reshape(-1,3),np.roll(tri,1,axis=1).reshape(-1,3)
+   def radius(d):
+    mask=(low[:,1]<=-d)&(high[:,1]>-d)
+    p=low[mask];delta=high[mask]-p
+    section=p+delta*((-d-p[:,1])/delta[:,1])[:,None]
+    assert len(section)>=32
+    return np.linalg.norm(section[:,[0,2]],axis=1).min()*np.cos(np.pi/32)
+   r=min(radius(d) for d in np.linspace(47,49,41))
+   print(name,'rim, upper wrist, cuff inside cm',np.round([r,radius(51),radius(53.95)],3))
+   assert r>=5.9 and radius(51)>4.8 and 4.4<=radius(53.95)<=4.6
+   assert max(depth)-49>=4
+   # Inspect full cross sections, including the asymmetric drape.
+   means=[]
+   for level in (14.6,25.3,30.3,37.8,47.0):
+    section=(low[:,1]<=-level)&(high[:,1]>-level)
+    base=low[section]
+    delta=high[section]-base
+    hits=base+delta*((-level-base[:,1])/delta[:,1])[:,None]
+    means.append(np.linalg.norm(hits[:,[0,2]],axis=1).mean())
+   print(name,'mean section radii cm',np.round(means,2))
+   assert np.allclose(means,[7.4,6.7,6.4,6.2,7],atol=.48)
+
+# Include edge crossings at the top and bottom of the carrying envelope.
+for name in ('Torso','Waist','Hips'):
+ pos,_,f,_=data[name]
+ points=[pos[(pos[:,1]>=90)&(pos[:,1]<=135)]]
+ edges=pos[f]
+ a0=edges.reshape(-1,3);b0=np.roll(edges,1,axis=1).reshape(-1,3)
+ for z in [90,135]:
+  mask=(a0[:,1]<z)&(b0[:,1]>=z)
+  start=a0[mask];span=b0[mask]-start
+  points.append(start+span*((z-start[:,1])/span[:,1])[:,None])
+ points=np.vstack(points)
+ print(name,'side, rear, front cm',np.round([abs(points[:,0]).max(),points[:,2].min(),points[:,2].max()],3))
+ assert abs(points[:,0]).max()<=19.0001 and points[:,2].min()>=-17.0001 and points[:,2].max()<=18.0001
+
+# Across each flexion zone, every edge has two incident triangles.
+# Weld duplicated UV chart borders in position space. An open edge,
+# detached end cap or divergent Follow value fails independently.
+for name,(pos,n,f,w) in data.items():
+ if w is None:continue
+ _,ids=np.unique(pos,axis=0,return_inverse=True)
+ ids=ids.reshape(-1)
+ low=np.full(len(pos),2.);high=np.full(len(pos),-1.)
+ np.minimum.at(low,ids,w);np.maximum.at(high,ids,w)
+ assert (high-low).max()<1e-6
+ ix=ids[f]
+ edges=np.stack((ix,np.roll(ix,1,axis=1)),axis=2).reshape(-1,2)
+ edge,counts=np.unique(np.sort(edges,axis=1),axis=0,return_counts=True)
+ if name.startswith(('Thigh','Sleeve')):
+  height=np.zeros(len(pos));height[ids]=pos[:,1]
+  center,reach=(48,13) if name.startswith('Thigh') else (115.7,10)
+  area=height[edge]
+  within=(area.min(1)<center+reach)&(area.max(1)>center-reach)
+  assert (counts[within]==2).all() and within.sum()>900
+  print(name,'continuous bend edges',within.sum())
+ if name=='Waist':assert (w[pos[:,1]<96]==1).all()
+ if name=='Hood':
+  extent=pos[:,2].min(),pos[:,2].max()
+  print('Hood back and brow cm',np.round(extent,2))
+  assert np.allclose(extent,[-14.5,15.6],atol=.4)
+  rear=pos[:,2]<-4
+  assert (w[(pos[:,1]>167)&~rear]==1).all() and (w[pos[:,1]>181]==1).all()
+  assert (w[(pos[:,2]>12)&(pos[:,1]>162)]==1).all()
+# Separate the continuous leg from all detached UV islands by
+# welding positions. Every piece of the kit has rigid thigh motion.
+for name in ('ThighL','ThighR'):
+ pos,_,f,w=data[name]
+ points,ix=np.unique(pos,axis=0,return_inverse=True)
+ tri=ix.reshape(-1)[f]
+ edges=np.stack((tri,np.roll(tri,1,axis=1)),axis=2).reshape(-1,2)
+ kit=~largest_surface(edges,len(points))[ix.reshape(-1)]
+ # Both panels meet on the centre line at the back of the seat.
+ rise=pos[(w==0)&(abs(pos[:,0])<.01)]
+ assert len(rise)>=6 and rise[:,2].min()<-11.5, name
+ assert kit.sum()>200 and (w[kit]==1).all()
+ limits=pos[kit,1].min(),pos[kit,1].max()
+ print(name,'rigid kit range cm',np.round(limits,3))
+ assert 61<limits[0]<62 and 70<limits[1]<73.7
+ face=pos[f[kit[f].all(1)]]
+ assert np.max(np.linalg.norm(face-np.roll(face,1,axis=1),axis=2))<15
+
+# A welded edge stays closed at every sample of a circular flex and
+# forearm twist, including the duplicated UV border. Angles are relative
+# to the previous joint. This is a continuity test, not a collision solver.
+for name,(pos,n,f,w) in data.items():
+ if not name.startswith(('Thigh','Sleeve')):continue
+ sleeve=name.startswith('Sleeve')
+ pivot=np.array(origins[name])*100
+ center,reach=(30.3,10.) if sleeve else (40.,13.)
+ local=pos-pivot
+ depth=-local[:,1]
+ _,first,ids=np.unique(pos,axis=0,return_inverse=True,return_index=True)
+ ids=ids.reshape(-1)
+ for bend in ([15,35,70,90,110] if sleeve else [0,35,70,105,140]):
+  for twist in ([-45,0,45] if sleeve else [0]):
+   a=np.radians(twist)*np.clip((depth-center)/20,0,1)
+   x=local[:,0]*np.cos(a)-local[:,2]*np.sin(a)
+   y=local[:,2]*np.cos(a)+local[:,0]*np.sin(a)
+   t=np.clip(depth-center+reach,0,2*reach)
+   k=np.radians(bend)*(1 if sleeve else -1)/(2*reach)
+   angle=k*t
+   forward=(1-np.cos(angle))/k if k else 0.
+   down=np.sin(angle)/k if k else t
+   free=depth-center+reach-t
+   xyz=np.c_[x,forward+free*np.sin(angle)+y*np.cos(angle),
+             down+free*np.cos(angle)-y*np.sin(angle)]
+   assert np.max(abs(xyz-xyz[first[ids]]))<1e-6
+# At each ankle angle the shoe top must still reach inside the leg.
+for side in 'LR':
+ foot,_,_,_=data['Foot'+side]
+ leg,_,_,_=data['Thigh'+side]
+ pivot=np.array(origins['Foot'+side])*100
+ # A continuous sole reaches the floor on both sides of the shoe.
+ contact=foot[foot[:,1]<.01]-pivot
+ assert np.ptp(contact[:,0])>13 and np.ptp(contact[:,2])>20
+ top=foot[foot[:,1]>15.99]-pivot
+ rim=leg[leg[:,1]<14.1]-pivot
+ radius=np.linalg.norm(rim[:,[0,2]],axis=1).min()
+ for ankle in np.arange(-26,21):
+  turned=Rotation.from_euler('x',ankle,degrees=True).apply(top)
+  inside=np.linalg.norm(turned[:,[0,2]],axis=1)<radius
+  assert inside.any() and turned[inside,1].max()>rim[:,1].max()
+print('Verified',count,'triangles and',sum(len(d[0]) for d in data.values()),'corners')
+

@@ -154,6 +154,10 @@ static void entryPre(HookCall& c) {
 static void commitPost(HookCall& c) { if (S.client() && S.live() && !g_remote && !visual(c.self)) objects::commit(c.self); }
 static void entryPost(HookCall& c) { ctxPost(c); if (S.client() && S.live() && !g_remote) if (UObject* o = c.self) { auto it = g_entries.find(c.fn); RuleX* x = rulesOf(o); if (it != g_entries.end() && x && choose(*x, it->second, c) == Run::Local && G.IO && isA(o, G.IO) && !visual(o)) objects::commit(o); } }
 static void blockPre(HookCall& c) { if (S.client() && S.live() && !visual(c.self)) c.block = true; }
+static void ownedPre(HookCall& c) { if (S.live() && !visual(c.self) && !objects::inCharge(c.self)) c.block = true; }
+// A pile takes in what lies near it. Every PC does that for the piles it moves, and only with things it moves itself: two piles that two PCs look after would swallow each other.
+static int g_taking = 0; static void takingPre(HookCall& c) { ownedPre(c); if (!c.block) g_taking++; } static void takingPost(HookCall&) { g_taking--; }
+static void nearPost(HookCall& c) { if (!g_taking || !S.live() || !c.ret()) return; auto& l = *static_cast<TArr<UObject*>*>(c.ret()); i32 n = 0; for (i32 i = 0; i < l.num; i++) if (objects::inCharge(l.data[i])) l.data[n++] = l.data[i]; l.num = n; }
 static void askPre(HookCall& c) { if (S.client() && S.live() && !visual(c.self)) { c.block = true; askHost(c.self, c.fn, c.parms); } }
 static void echoPre(HookCall&) { g_echoDepth++; }
 static void echoPost(HookCall& c) { if (--g_echoDepth == 0 && S.host() && S.live() && !visual(c.self)) tellAll(c.self, c.fn, c.parms); }
@@ -213,6 +217,7 @@ static void hookClass(UClass* cls, RuleX& x) {
     keyed(x);
     eachBinding(cls, [&](auto& b) { Ev ev; if (!eventKind(str(b.delegate), ev)) return; UFunction* f = func(cls, str(b.fn)); if (!f) return; g_entries[f] = {b.comp, b.delegate, b.fn, ev}; hook(f, entryPre, entryPost); });
     if (S.client()) for (auto& n : x.r.hostOnly) { UFunction* f = func(cls, n); if (f) hookDeep(f, blockPre); else logf("%s has no function %s", x.r.cls.c_str(), n.c_str()); }
+    for (auto& n : x.r.owned) { UFunction* f = func(cls, n); if (f) { if (n == "CheckOverlaps") hookDeep(f, takingPre, takingPost); else hookDeep(f, ownedPre); } else logf("%s has no function %s", x.r.cls.c_str(), n.c_str()); }
     if (S.client()) for (auto& n : x.r.ask) { UFunction* f = func(cls, n); if (f) hookDeep(f, askPre); else logf("%s has no function %s", x.r.cls.c_str(), n.c_str()); }
     if (S.client()) { auto l = x.r.commit; for (const char* n : {"HandleCombination", "HandlePartialPickup"}) if (UFunction* f = func(cls, n)) if (f->script.num) l.push_back(n); for (auto& n : l) { UFunction* f = func(cls, n); if (f && !isHooked(f)) hookDeep(f, nullptr, commitPost); } }
     if (S.host()) for (auto& n : x.r.echo) { UFunction* f = func(cls, n); if (f) hookDeep(f, echoPre, echoPost); else logf("%s has no function %s", x.r.cls.c_str(), n.c_str()); }
@@ -227,6 +232,7 @@ static void hookGame() {
     if (S.host()) fxHooks();
     const char* T = "/Script/LucidCore.LucidTimeSubsystem"; hook(T, "SetTimer", timerPre); hook(T, "SetTimerNextFrame", timerPre); hook(T, "OverrideTimerCallback", overridePre);
     if (G.objects) { UClass* c = G.objects->cls; if (S.client()) hookDeep(func(c, "RunGroupOptimization"), groupedPre); for (const char* n : {"OnBillsGrouped", "OnPacksGrouped", "OnCoinsGrouped"}) hook(func(c, n), groupedPre); hook(func(c, "OnObjectFellOutOfWorld"), fellPre); }
+    if (!hook("/Script/CashCleanerSim.OverlapHandlerObjectComponent", "GetOverlappingInteractiveObjects", nullptr, nearPost)) logf("what lies near a pile cannot be sorted");
     const char* P = "/Script/CashCleanerSim.PickupCharacterComponent"; hook(P, "Pickup", pickupPre); hook(P, "Grab", pickupPre); hook(P, "GetPickedUpObjectsList", heldListPre); hook(P, "GetFirstPickedUpObject", heldFirstPre);
     hook(P, "GetPickedUpObjectsCount", heldCountPre); hook(P, "PickedUpAnything", heldAnyPre); hook(P, "IsGrabbedAnything", heldAnyPre);
 }
@@ -235,7 +241,7 @@ static void hookGame() {
 Writer machineMsg() { Writer w; w.u8_(1); return w; }
 static void hMachine(Peer& from, Reader& r) { u8 k = r.u8_(); if (k == 2) { if (S.client()) hTimers(r); } else if (k == 1) money::hMachine(from, r); else if (k == 3) bench::hMachine(from, r); else if (k == 4) carrier::hMachine(from, r); else machines::hMachine(from, r); }
 void init() { on(M_Interact, hInteract); on(M_Machine, hMachine); }
-void reset() { g_rules.clear(); g_entries.clear(); g_deep.clear(); g_ctx.clear(); g_sentTimers.clear(); g_echoDepth = 0; money::reset(); machines::reset(); }
+void reset() { g_rules.clear(); g_entries.clear(); g_deep.clear(); g_ctx.clear(); g_sentTimers.clear(); g_echoDepth = g_taking = 0; money::reset(); machines::reset(); }
 void shutdown() { undeep(); money::shutdown(); machines::shutdown(); }
 void onHost() { hookGame(); takeTimers(); machines::onStart(); money::onStart(); }
 void onLive() { hookGame(); takeTimers(); machines::onStart(); money::onStart(); }

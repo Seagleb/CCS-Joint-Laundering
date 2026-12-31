@@ -26,6 +26,7 @@
 //       r.refresh = {"UpdateDisplay"};                         // functions without parameters that redraw something: run after a remote state was applied
 //       r.ask = {"PickupOutgoing"};                            // functions that a client does not run but sends to the host, with their parameters
 //       r.commit = {"EmptyRoll"};                              // the local player's doing: what it changed is sent at once (HandleCombination, HandlePartialPickup and Local handlers always are)
+//       r.owned = {"CheckComposition"};                       // what it does by itself all the time, in the class's tick: only on the PC that moves it, otherwise two PCs do it at once
 //       r.echo = {"ShakeButton", "UpdateScreen"};              // when the host runs one of these, all clients run it too with
 //   }                                                          // the same parameters (rarely needed, see the next paragraph)
 //
@@ -48,7 +49,7 @@ struct Rule {
     std::string cls;
     Run press = Run::Host, sensor = Run::Host, timer = Run::Host;
     std::unordered_map<std::string, Run> except;
-    std::vector<std::string> hostOnly, echo, callable, refresh, ask, commit;
+    std::vector<std::string> hostOnly, echo, callable, refresh, ask, commit, owned;
 };
 Rule& rule(ClassInfo& i);                                      // of one class; to be changed inside setupClass / money::setup
 Rule* ruleOf(UObject* o);                                      // of the object or of the actor a component belongs to; null = unknown class
@@ -91,7 +92,7 @@ void setup(ClassInfo& i); void reset(); void shutdown(); void onStart(); void ti
 void afterState(Obj& r, u32 mask);
 bool customInner(Obj& r, const std::vector<FGuid>& next, const std::vector<FGuid>& del, const std::vector<FGuid>& add);
 bool customData(Obj& r, u32 mask, TArr<FInstancedStruct>& data);
-void hMachine(Peer& from, Reader& r);
+void hMachine(Peer& from, Reader& r);                          // M_Machine messages that start with 5: the lights on the conveyor
 }
 // Sack truck and shelf units: policy_carrier.cpp
 namespace carrier {

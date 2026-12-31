@@ -154,7 +154,7 @@ static void hStats(Reader& r) {                                                 
 
 // ---- time: the host's clock counts, and no menu stops it while people play together
 static i64 g_tSent = 0; static double g_tSentAt = -10, g_rate = 0, g_ratePrevT = 0; static i64 g_ratePrev = 0;
-static i64 g_tHost = 0; static double g_tHostAt = 0, g_tHostRate = 0; static bool g_tKnown = false;
+static i64 g_tHost = 0, g_tStart = 0; static double g_tHostAt = 0, g_tHostRate = 0; static bool g_tKnown = false;
 static void keepRunning() {
     if (S.host() && !S.anyLive()) return;                                          // alone, the menu may pause as usual
     UObject* lvl = G.world ? ref<UObject*>(G.world, "PersistentLevel") : nullptr; UObject* ws = lvl ? ref<UObject*>(lvl, "WorldSettings") : nullptr;
@@ -167,13 +167,17 @@ static void timeTick() {
     if (S.host()) {
         if (S.now - g_ratePrevT > 0.1) { if (g_ratePrevT > 0) g_rate = double(cur - g_ratePrev) / (S.now - g_ratePrevT); g_ratePrev = cur; g_ratePrevT = S.now; }
         double want = double(g_tSent) + g_rate * (S.now - g_tSentAt), off = std::fabs(double(cur) - want), since = S.now - g_tSentAt;
-        if (since > 2 || (since > 0.1 && off > std::max(1e7, std::fabs(g_rate) * 0.5))) { g_tSent = cur; g_tSentAt = S.now; Writer w; w.pod(cur); w.pod(g_rate); broadcast(M_Time, w, since > 1); }
+        if (since > 2 || (since > 0.1 && off > std::max(1e7, std::fabs(g_rate) * 0.5))) { g_tSent = cur; g_tSentAt = S.now; Writer w; w.pod(cur); w.pod(g_rate); w.pod(ref<i64>(ts, "StartGameTime")); broadcast(M_Time, w, since > 1); }
     } else if (g_tKnown) {
-        double want = double(g_tHost) + g_tHostRate * (S.now - g_tHostAt), off = want - double(cur);
+        double want = double(g_tHost) + g_tHostRate * (S.now - g_tHostAt);
+        // A new game saves nothing before its story has begun, so a guest's world does not know when it began: in the year 1. The game counts the seconds since then in a
+        // float, and two thousand years later it would move once in four minutes: no call would ring, no pile take in bills, nothing move at the workbench.
+        i64& start = ref<i64>(ts, "StartGameTime"); if (const i64 begin = g_tStart ? g_tStart : start ? start : i64(want); start != begin) { start = begin; cur = std::max(cur, begin); logf("the game began when the host's began"); }
+        const double off = want - double(cur);
         if (std::fabs(off) > std::max(5e6, std::fabs(g_tHostRate) * 0.4)) { i64 to = std::fabs(off) > 864e9 ? i64(want) : cur + i64(off * std::min(1.0, S.dt * 6)); Guard g; Call c(ts, "SetCurrentGameTime"); c.set("Time", to); c.run(); }
     }
 }
-static void hTime(Peer& p, Reader& r) { if (!S.client()) return; i64 t = r.pod<i64>(); double v = r.pod<double>(); if (r.bad) return; g_tHost = t + i64(v * p.rtt / 2); g_tHostRate = v; g_tHostAt = S.now; g_tKnown = true; }
+static void hTime(Peer& p, Reader& r) { if (!S.client()) return; i64 t = r.pod<i64>(); double v = r.pod<double>(); if (r.bad) return; if (r.left() >= 8) g_tStart = r.pod<i64>(); g_tHost = t + i64(v * p.rtt / 2); g_tHostRate = v; g_tHostAt = S.now; g_tKnown = true; }
 static bool mayAdvance(Peer& p, Call&) { notice(p.name + " is letting the time pass"); return true; }
 
 static const GateDef g_base[] = {
@@ -192,7 +196,7 @@ void init() {
     on(M_Progress, hProgressAny); on(M_Time, hTime); on(M_Rpc, hRpc); topic(T_Money, hMoney); topic(T_Stats, hStats); topic(T_Prop, hProp);
     gates(g_base, int(std::size(g_base))); for (auto* p : g_parts) if (p->init) p->init();
 }
-static void clear() { for (auto& r : g_sub) r = {}; g_moneyKnown = g_tKnown = false; g_stats.clear(); g_tSentAt = -10; g_ratePrevT = 0; for (auto& m : g_mirror) m.hash = 0; applying = actor = 0; }
+static void clear() { for (auto& r : g_sub) r = {}; g_moneyKnown = g_tKnown = false; g_tStart = 0; g_stats.clear(); g_tSentAt = -10; g_ratePrevT = 0; for (auto& m : g_mirror) m.hash = 0; applying = actor = 0; }
 void reset() { clear(); g_mine.clear(); for (auto& e : g_gates) e.in = false; g_installed = false; for (auto* p : g_parts) if (p->reset) p->reset(); }
 void shutdown() { for (auto* p : g_parts) if (p->shutdown) p->shutdown(); uninstall(); clear(); }
 static void begin() { clear(); if (UObject* s = sub(SPlayerState)) eachStat(s, [&](u8*, const std::string& k, Stat& v) { g_stats[k] = v; }); for (auto* p : g_parts) if (p->start) p->start(); }

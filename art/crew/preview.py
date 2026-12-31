@@ -1,8 +1,8 @@
-﻿# Used after export. These arm volumes are fit gauges only.
+# Approximate joint study with the game gloves omitted.
 from mathutils import Matrix as M,Vector as V
 from math import radians as rad
 import json,sys
-sc=bpy.context.scene;sc.render.engine='CYCLES';sc.cycles.samples=4;sc.cycles.max_bounces=2;sc.cycles.use_denoising=True
+sc=bpy.context.scene;sc.render.engine='CYCLES';sc.cycles.samples=3;sc.cycles.max_bounces=2;sc.cycles.use_denoising=True
 sc.render.resolution_percentage=100
 sc.view_settings.view_transform='AgX';sc.view_settings.look='AgX - Medium High Contrast'
 sc.world=bpy.data.worlds.new("Cool loft");sc.world.color=(.28,.36,.64)
@@ -27,89 +27,61 @@ bpy.ops.object.camera_add();cam=sc.camera=bpy.context.object
 T=M.Translation
 def R(d,a='X'):return M.Rotation(rad(d),4,a)
 def pivot(o,angle):return T(o)@R(angle)@T(-o)
-def arm(matrix,start,end,r,mat):
- a=V(start);b=V(end);d=b-a
- bpy.ops.mesh.primitive_uv_sphere_add(segments=16,ring_count=12)
- ob=bpy.context.object;ob.matrix_world=matrix@T((a+b)/2)@d.to_track_quat('Z','Y').to_matrix().to_4x4()@M.Diagonal((r,r,d.length/2+r*.6,1))
- ob.data.materials.append(mat)
- for f in ob.data.polygons:f.use_smooth=True
-def figure(x,y,yaw,pal=0,pose='',arms=False):
- bend=pose if isinstance(pose,int) else 0
- squat=pose=='low';walk=pose=='walk'
- lean=20 if bend else 34 if squat else 6 if walk else 0
- body=pivot(orig['Torso'],lean)
- hips=body@pivot(orig['Hips'],-.7*lean)
- transforms={'Torso':body,'Head':body@pivot(orig['Head'],-lean)@T(orig['Head'])@R(28 if walk else 0,'Z')@T(-orig['Head'])}
- for s,side in [(1,'L'),(-1,'R')]:
-  reach=arms=='reach'
-  shoulder=orig['Sleeve'+side]
-  direction=V((.08*s,-.248 if reach else .17*s if walk else 0,-.04 if reach else -.26))
-  if bend:
-   angle=rad({90:-35,110:35,130:80}[bend])
-   from math import sin,cos
-   direction=V((s*(-.17 if bend==130 else .22),-sin(angle),-cos(angle)))
-  rot=V((0,0,-1)).rotation_difference(direction).to_matrix().to_4x4()
-  transforms['Sleeve'+side]=body@T(shoulder)@rot@T(-shoulder)
-  a=93 if squat else 25*s if walk else 0;b=-123 if squat else (-9 if s>0 else -38) if walk else 0
-  if bend:a=bend-lean;b=-bend
-  transforms['Hips']=hips
-  thigh=hips@pivot(orig['Thigh'+side],a);shin=thigh@pivot(orig['Shin'+side],b)
-  transforms.update({'Thigh'+side:thigh,'Shin'+side:shin,'Foot'+side:shin@pivot(orig['Foot'+side],-a-b if squat or bend or s>0 else 30 if walk else 0)})
- z=min((transforms[o.name]@(v.co+o.location)).z for o in models if 'Foot' in o.name for v in o.data.vertices)
- base=T((x,y,-z))@R(yaw,'Z')
+from math import sin,cos
+def curve(point,axis,span,degrees):
+ # Rotate the normal section about the tangent of a circular centreline.
+ x,y,z=point
+ depth=-z
+ distance=max(0,min(2*span,depth-axis+span))
+ k=rad(degrees)/(2*span)
+ theta=k*distance
+ forward=(1-cos(theta))/k if k else 0.
+ down=sin(theta)/k if k else distance
+ free=depth-axis+span-distance
+ return V((x,y*cos(theta)-forward-free*sin(theta),-axis+span-down-free*cos(theta)-y*sin(theta)))
+def study(x,yaw,slot,lean,nod,reach,elbow,thigh,knee,ankle):
+ hip=orig['Hips']
+ chest=pivot(hip,lean)
+ placed=[]
  for o in models:
-  a=o.copy();bpy.context.collection.objects.link(a);a.hide_render=False;a.matrix_world=base@transforms[o.name]@T(o.location)
-  a.material_slots[0].link='OBJECT';a.material_slots[0].material=mats[pal]
- if arms:
-  for s in [1,-1]:
-   up=arms=='reach';swing=.17*s if walk else 0
-   shoulder=orig["Sleeve"+("L" if s>0 else "R")];elbow=(.28*s,-.255 if up else swing,1.46 if up else 1.22)
-   hand=(.25*s,-.5 if up else 1.6*swing-.08,1.46 if up else .95)
-   arm(base@body,shoulder,elbow,.059,team[pal]);arm(base@body,elbow,hand,.047,dark)
-   arm(base@body,hand,V(hand)+V((0,-.125,-.01 if up else -.12)),.05,blue)
-def shot(name,w,h,width,loc,at):
- sc.render.resolution_x=w;sc.render.resolution_y=h
- cam.data.type='ORTHO' if width else 'PERSP';cam.data.ortho_scale=width or 1;cam.data.lens=32
- point(cam,loc,at);sc.render.filepath=os.path.abspath('tmp/'+name+'.png')
- bpy.ops.render.render(write_still=True)
- for ob in list(sc.objects):
-  if ob.type=='MESH' and ob!=floor and not ob.hide_render:bpy.data.objects.remove(ob,do_unlink=True)
-if os.environ.get('CREW_BENDS'):
- # Close-ups in pelvis space. Positive flexion brings the thighs
- # forward and the chest forward about the higher joint.
- floor.hide_render=True
- sc.world.color=(.51,.57,.68)
- sc.cycles.samples=4
- bpy.ops.object.light_add(type='AREA')
- fill=bpy.context.object
- point(fill,(0,-2,-1),(0,0,.9))
- fill.data.energy=112
- fill.data.size=3
- for view,yaw,elev in [('side',90,0),('back',175,1),('below',149,-13),('front',-18,-2)]:
-  for i,(bend,twist,roll,leg) in enumerate([(-2,0,0,0),(0,8,2,35),(29,0,0,90),(29,8,2,110),(29,-8,-2,130)]):
-   root=T(((i-2)*.65,0,0))@R(yaw,'Z')
-   hip=orig['Hips']
-   body=T(hip)@R(twist,'Z')@R(roll,'Y')@R(bend)@T(-hip)
-   for o in models:
-    if o.name not in ['Hips','Torso','ThighL','ThighR']:continue
-    motion=body if o.name=='Torso' else M.Identity(4) if o.name=='Hips' else pivot(o.location,-leg)
-    a=o.copy();bpy.context.collection.objects.link(a);a.hide_render=False
-    a.matrix_world=root@motion@T(o.location)
-    a.material_slots[0].link='OBJECT';a.material_slots[0].material=mats[0]
-  shot(view,1600,404,3.25,(0,-10,.97+elev),(0,0,.97))
- sys.exit(0)
-for i,(angle,pose,arms) in enumerate([(0,'',True),(180,'',False),(90,'',False),(-90,'',False),(39,'',False),(-51,'walk',True),(70,'low','reach')]):
- figure([-2.47,-1.77,-1.23,-.72,-.15,.73,1.93][i],0,angle,[0,0,1,2,3,4,5][i],pose,arms)
-shot('line',1550,620,5.85,(0,-10,2.3),(0,0,.94))
-figure(0,0,-30,0,'',True)
-shot('face',580,510,.66,(0,-10,2.75),(0,0,1.62))
-bpy.ops.object.light_add(type='SUN',location=(1,1,5));sun=bpy.context.object;sun.rotation_euler=(.48,-.4,-.2);sun.data.energy=1.55;sun.data.angle=.85
-for x,y,pal in [(-.54,0,6),(.74,3,7),(5,13,0)]:figure(x,y,-18,pal,'','reach' if pal==7 else True)
-shot('scale',960,900,0,(0,-2,1.7),(0,0,1.12))
-if os.environ.get('CREW_FINAL'):
- for i in range(8):figure((i-3.5)*.81,0,-14 if i%2==0 else 162,i,'',True)
- shot('palette',1600,535,6.65,(0,-10,2.27),(0,0,.92))
- figure(0,0,159,0,'',True)
- shot('print',650,710,.82,(0,-10,2.35),(0,0,1.395))
- figure(0,0,29,0,'',True)
- shot('front',760,1400,2.10,(0,-10,2.22),(0,0,.946))
+  ob=o.copy();ob.data=o.data.copy()
+  bpy.context.collection.objects.link(ob)
+  ob.hide_render=False
+  ob.material_slots[0].link='OBJECT'
+  ob.material_slots[0].material=mats[slot]
+  key=o.name
+  origin=orig[key]
+  side=1 if key.endswith('L') else -1
+  layer=weights[key]
+  for vert in ob.data.vertices:
+   f=layer.get(vert.index,1)
+   v=vert.co.copy()
+   if key.startswith('Sleeve'):
+    arm=(R(-reach)@R(-side*12,'Y')).to_quaternion()
+    rot=M.Identity(3).to_quaternion().slerp(arm,f)
+    pnt=chest@(origin+rot@curve(v,.303,.1,elbow))
+   elif key.startswith('Thigh'):
+    pnt=origin+R(-thigh*f).to_3x3()@curve(v,.40,.13,-knee)
+   elif key.startswith('Foot'):
+    start=orig['Thigh'+key[-1]]
+    centre=curve(origin-start,.40,.13,-knee)
+    pnt=start+R(-thigh).to_3x3()@(centre+R(knee+ankle).to_3x3()@v)
+   elif key in ('Head','Hood'):pnt=chest@(origin+R(nod*f).to_3x3()@v)
+   elif key=='Waist':pnt=hip+R(lean*(1-f)).to_3x3()@v
+   elif key=='Hips':pnt=origin+v
+   else:pnt=chest@(origin+v)
+   vert.co=pnt-origin
+  ob.data.update()
+  placed.append(ob)
+ height=min((v.co+ob.location).z for ob in placed if ob.name.startswith('Foot') for v in ob.data.vertices)
+ for ob in placed:ob.matrix_world=T((x,0,-height))@R(yaw,'Z')@ob.matrix_world
+# Five extremes. No rigid forearm, shin or neck proxies.
+for i,pose in enumerate([(28,0,0,0,0,15,0,0,0),(86,6,0,-55,65,95,0,0,0),
+ (115,5,29,-22,50,80,110,140,-20),(-34,4,19,7,30,110,82,112,-20),(187,3,4,50,80,42,22,26,-4)]):
+ study((-1.84,-1.04,-.27,.76,1.61)[i],*pose)
+sc.render.resolution_x=1600;sc.render.resolution_y=795
+cam.data.type='ORTHO';cam.data.ortho_scale=4.56
+point(cam,(0,-10,1.7),(0,0,.95))
+sc.render.filepath=os.path.abspath('tmp/study.png')
+bpy.ops.render.render(write_still=True)
+

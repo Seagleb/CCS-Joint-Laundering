@@ -137,6 +137,9 @@ static void take(Reader& r, UObject* o, bool plain) {                           
     for (auto* p : s.data) r.prop(p, o);
     if (o->cls == C_Quest || classIs(o->cls, C_Quest)) for (const char* k : {"GlobalSuccessCondition", "GlobalFailCondition"}) ref<u8>(o, k) = 0;           // EQuestFlow::None: goals that are done do not end it here, the host says when
 }
+// The game sets a quest and its goals up before it uses them: a goal then knows its fixed tags (it has a bar, it is optional, it is hidden) and follows what the player does.
+static bool ready(UObject* o) { UObject* h = ref<UObject*>(o, "GameplayTags"); return !h || !ref<Delegate>(h, "injector").fn.none(); }
+static void setUp(UObject* o) { if (!ready(o)) { Call c(o, "Initialize"); run(c); } }
 static void idCall(UObject* qs, const char* fn, const FGuid& id) { Call c(qs, fn); c.set("QuestId", id); run(c); }
 static void hFull(Reader& r, UObject* qs) {
     FGuid id = r.pod<FGuid>(); Stage want_ = Stage(r.u8_()), have; u64 n = r.var(); if (r.bad || n > 400) { r.bad = true; return; }
@@ -145,12 +148,14 @@ static void hFull(Reader& r, UObject* qs) {
     if (!q) {
         if (done(qs, id)) { logf("quest %s is finished here but not on the host", hex(id).c_str()); }
         if (!match(head, {}, qs, t)) { logf("quest %s: cannot build it", hex(id).c_str()); r.p = r.e; return; }
-        { Names k(t); for (auto* o : t) take(r, o, true); } if (r.bad) return; q = t[0]; arrayResize(ref<RawArray>(q, "Bonuses"), prop(q->cls, "Bonuses")->c, 0);
+        { Names k(t); for (auto* o : t) take(r, o, true); } if (r.bad) return; q = t[0]; arrayResize(ref<RawArray>(q, "Bonuses"), prop(q->cls, "Bonuses")->c, 0); setUp(q);
         Call c(qs, "RegisterQuest"); c.set("Quest", q); run(c); if (idOf(q) != id) { logf("quest %s got another id", hex(id).c_str()); idOf(q) = id; }
         if (!quest(qs, id, have)) { logf("quest %s: RegisterQuest did not take it", hex(id).c_str()); auto& l = ref<RawArray>(qs, "AvailableQuests"); arrayResize(l, prop(qs->cls, "AvailableQuests")->c, l.num + 1); reinterpret_cast<UObject**>(l.data)[l.num - 1] = q; have = Available; }
     }
     if (want_ == Active && have == Available) { idCall(qs, "StartQuest", id); if (!quest(qs, id, have) || have != Active) logf("quest %s did not start here", hex(id).c_str()); }
-    Tree old; collect(q, old); r = body; if (!match(head, old, qs, t)) { r.p = r.e; return; } Names k(t); for (auto* o : t) take(r, o, false); g_wanted.erase(id);
+    Tree old; collect(q, old); r = body; if (!match(head, old, qs, t)) { r.p = r.e; return; } Names k(t); auto late = [](UObject* o) { return classIs(o->cls, C_Obj) && !ready(o); };
+    if (std::any_of(t.begin(), t.end(), late)) { Reader b = body; for (auto* o : t) take(b, o, true); for (auto* o : t) if (late(o)) setUp(o); }      // a goal that the quest got later
+    for (auto* o : t) take(r, o, false); g_wanted.erase(id);
 }
 static void hDelta(Reader& r, UObject* qs) {
     FGuid id = r.pod<FGuid>(); u64 n = r.var(), c = r.var(); if (r.bad) return; Stage s; UObject* q = quest(qs, id, s); Tree t; if (q) collect(q, t);
@@ -189,8 +194,9 @@ static void hList(Reader& r, UObject* qs) {
 }
 static bool counted(UObject* o) { for (auto* c : C_Counted) if (c && isA(o, c)) return true; return false; }
 static void setStatePre(HookCall& c) {                                            // tutorials: something this player did fulfils an objective
-    if (!S.client() || S.phase != Phase::Live || applying) return; c.block = true; u8 v = c.a<u8>("State"); if (counted(c.self) || state(c.self) == v) return;
-    UObject* q = ref<UObject*>(c.self, "ownerQuest"); if (!q) return; auto& l = ref<TArr<UObject*>>(q, "Objectives"); static UObject* last; static double t; if (last == c.self && S.now - t < 2) return; last = c.self; t = S.now;
+    if (!S.client() || S.phase != Phase::Live || applying) return; c.block = true; u8 v = c.a<u8>("State"), from = state(c.self); if ((v != 2 && v != 3) || from == v || counted(c.self)) return;      // goals that wait for their turn say "ongoing" with every movement of the mouse
+    UObject* q = ref<UObject*>(c.self, "ownerQuest"); if (!q) return; auto& l = ref<TArr<UObject*>>(q, "Objectives");
+    struct Told { double at = -10; u8 from = 0; }; static std::unordered_map<UObject*, Told> told; if (told.size() > 200) told.clear(); Told& t = told[c.self]; if (t.from == from && S.now - t.at < 2) return; t = {S.now, from};      // and some reach their end again in every frame until the host has answered
     for (i32 i = 0; i < l.num; i++) if (l[i] == c.self) { logf("objective %s reached, telling the host", objName(c.self).c_str()); Writer w; w.u8_(Q_Set); w.pod(idOf(q)); w.var(u64(i)); w.u8_(v); broadcast(M_Quest, w); }
 }
 static void hQuest(Peer& p, Reader& r) {

@@ -71,6 +71,7 @@ API coop_debug(lua_State* s) {                                                 /
     else if (w == "partial") r = objects::debugPartial();
     else if (w == "props") r = objects::debugProps(reinterpret_cast<UObject*>(l.integer()));
     else if (w == "avatars") r = avatar::debug();
+    else if (w == "clothspeed") r = figure::speed();
     else if (w == "figure") { std::string d = l.str(), e; if (!d.empty()) r = figure::load(d, e) ? "" : e + "\n"; r += figure::debug(); }      // (folder) loads another model; figures that are already there keep the old one
     else if (w == "show") r = avatar::show(l.str());
     else if (w == "obj") r = objects::debug(reinterpret_cast<UObject*>(l.integer()));

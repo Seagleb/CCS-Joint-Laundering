@@ -28,7 +28,7 @@ struct Guard { Guard() { applying++; } ~Guard() { applying--; } };
 bool gated(UObject* o, const char* fn, HookFn pre, HookFn post = nullptr);        // own hook on an instance's function, removed at the end of the session
 
 // Host -> client messages of type M_Progress start with one of these.
-enum Topic : u8 { T_Money, T_Stats, T_Prop, T_Note, T_Call, T_Dialogue, T_World };
+enum Topic : u8 { T_Money, T_Stats, T_Prop, T_Note, T_Call, T_Dialogue, T_World, T_Missed };
 using TopicFn = void (*)(Reader&); void topic(Topic t, TopicFn f);
 
 // Property mirror: the host watches properties of a subsystem and sends the ones that changed.

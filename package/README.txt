@@ -22,6 +22,10 @@ INSTALL
 By hand: copy everything inside the folder "files" to
   Cash Cleaner Simulator\CashCleanerSimulator\Binaries\Win64
 
+Updating from an older version: the same three steps. Nothing has to be
+removed first. Everybody has to update: different versions of the mod
+cannot play together.
+
 To remove the mod, start Uninstall.bat.
 
 
@@ -45,9 +49,9 @@ HOW IT WORKS
 - Up to 8 players.
 - Money, quests, messages, orders, machines and the time of day are shared.
   Anybody can spend the money and finish a quest.
-- You see the others as masked cleaners, each in their own colour, with the
-  name above the head. They hold what they are really carrying, and you see
-  them push carts.
+- You see the others as masked cleaners in a hoodie, each in their own
+  colour, with the name above the head. They hold what they are really
+  carrying, and you see them push carts.
 - Hands and bags are your own. A guest starts with an empty bag.
 - When somebody skips time in the armchair, time passes for everybody.
 - Everybody can play in their own language.
@@ -60,11 +64,26 @@ HOW IT WORKS
 - The pause menu does not stop the game while others are playing.
 
 
+NEW IN 1.1
+- Cash no longer stays floating in the air where nobody can take it.
+- What another player puts into a box, bag or crate shows at once. It no
+  longer has to be closed and opened first.
+- Guests see new calls, messages, chats, orders and product news.
+- Guests see the progress bar of a quest at the top right.
+- Things no longer stay outlined or glowing after somebody else took them.
+- A guest's phone and clock no longer stand still in a new game.
+- The conveyor shows a guest the same lights and plays the same buzzer as
+  it does for the host.
+- Whoever joins gets the workshop as it is at that moment, not as it was at
+  the host's last save.
+- The other players have a new look: a hoodie with the hood up, splashes of
+  paint, spray cans and sneakers, with cloth that bends as they move.
+
+
 KNOWN LIMITS
-- This is the first version. Keep a copy of a save that matters to you:
+- This is an early version. Keep a copy of a save that matters to you:
   %LOCALAPPDATA%\CashCleanerSimulator\Saved\SaveGames
-- This version was only tested with two players on one PC. More players, and
-  Steam connections between two different accounts, still need a real test.
+- It was only tested with two players. More players still need a real test.
 - The endings of the story have not been tried in co-op.
 - If two players choose different answers in the same chat at the same
   moment, the host's answer counts.

@@ -9,4 +9,5 @@ void shutdown();                                               // the session en
 void onHost(); void onLive();                                  // host: the session starts now / client: in the session now
 void onPeerLive(Peer& p);                                      // host: a client finished loading: send it the full state
 void tick();                                                   // every frame while S.live()
+int news();                                                    // host: how many notifications the phone has. A joining player gets those that come after its world was saved
 }

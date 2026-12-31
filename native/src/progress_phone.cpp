@@ -5,14 +5,6 @@
 #include <algorithm>
 
 namespace coop::progress {
-// ---- notifications: everything the host's phone is told is told to the others as well
-static void notePost(HookCall& c) {
-    if (!S.host() || !S.anyLive() || (c.ret() && *static_cast<i32*>(c.ret()) == -1)) return;                                                        // -1: the application is not unlocked yet
-    mirrorNow("AvailableAppsTags"); Writer w; w.u8_(T_Note); writeParams(w, c.fn, c.parms); broadcast(M_Progress, w);
-}
-static void hNote(Reader& r) { UObject* ph = sub(SPhone); if (!ph) { r.p = r.e; return; } Call c(ph, "PushNotification"); if (!c.fn) return; readParams(r, c); if (!r.bad) run(c); }
-static void noNote(HookCall& c) { if (c.ret()) *static_cast<i32*>(c.ret()) = -1; }
-
 // ---- applications
 static void tagCall(UObject* o, const char* fn, const char* arg, FName t) { Call c(o, fn); c.set(arg, t); run(c); }
 static bool takeApps(UObject* ph, Reader& r, FProperty* p) {
@@ -27,23 +19,69 @@ static bool takeAllowed(UObject* ph, Reader& r, FProperty* p) {                 
 }
 
 // ---- calls: the client's phone follows the host's
-struct CallNow { FName tag; bool active = false, accepted = false; bool operator==(const CallNow& o) const { return tag == o.tag && active == o.active && accepted == o.accepted; } };
-static CallNow g_call; static bool g_callKnown = false, g_callTaken = false; static double g_callT = 0, g_callTried = -10;
+// coming: one waits until the phone is free. The game shows no notifications then either, so that the call does not take them away again
+struct CallNow { FName tag; bool active = false, accepted = false, coming = false; bool operator==(const CallNow& o) const { return tag == o.tag && active == o.active && accepted == o.accepted && coming == o.coming; } };
+static CallNow g_call; static bool g_callKnown = false, g_callTaken = false, g_hold = false; static double g_callT = 0, g_callTried = -10;
+static void* waitingCalls(UObject* ph, FProperty*& m) { m = prop(ph->cls, "PendingCalls"); return m ? &m->at<u8>(ph) : nullptr; }
 static CallNow callNow(UObject* ph) {
     CallNow c; FProperty* p = prop(ph->cls, "CallState"); if (!p) return c; u8* v = &p->at<u8>(ph); auto* s = p->strct;
+    FProperty* m; if (void* w = waitingCalls(ph, m)) c.coming = setCount(w) > 0;
     c.active = prop(s, "CallId")->at<FGuid>(v).valid(); if (c.active) { c.tag = prop(s, "CallTag")->at<FName>(v); c.accepted = prop(s, "bAccepted")->at<u8>(v) != 0; } return c;
 }
-static Writer callMsg() { Writer w; w.u8_(T_Call); w.u8_(u8(g_call.active) | u8(g_call.accepted) << 1); w.name(g_call.tag); return w; }
-static void hCall(Reader& r) { CallNow c; u8 f = r.u8_(); c.active = f & 1; c.accepted = f & 2; c.tag = r.name(); if (r.bad) return; if (!g_callKnown || !(c == g_call)) g_callTried = -10; if (!c.active || !(c.tag == g_call.tag)) g_callTaken = false; g_call = c; g_callKnown = true; }
+static Writer callMsg() { Writer w; w.u8_(T_Call); w.u8_(u8(g_call.active) | u8(g_call.accepted) << 1 | u8(g_call.coming) << 2); w.name(g_call.tag); return w; }
+static void tellCall(UObject* ph) { CallNow a = callNow(ph); if (a == g_call) return; g_call = a; if (S.anyLive()) broadcast(M_Progress, callMsg()); }
+static void hCall(Reader& r) { CallNow c; u8 f = r.u8_(); c.active = f & 1; c.accepted = f & 2; c.coming = f & 4; c.tag = r.name(); if (r.bad) return; if (!g_callKnown || !(c == g_call)) g_callTried = -10; if (!c.active || !(c.tag == g_call.tag)) g_callTaken = false; g_call = c; g_callKnown = true; }
+static void hold(UObject* ph, bool on) { if (on == g_hold) return; g_hold = on; Call c(ph, on ? "BlockNotifications" : "UnblockNotifications"); c.set("instigator", ph); c.set(on ? "Duration" : "Delay", -1.0f); run(c); }
 static void callTick(UObject* ph) {
-    if (S.now - g_callT < 0.2) return; g_callT = S.now; CallNow a = callNow(ph);
-    if (S.host()) { if (!(a == g_call)) { g_call = a; if (S.anyLive()) broadcast(M_Progress, callMsg()); } return; }
-    if (!g_callKnown) return;
+    if (S.now - g_callT < 0.2) return; g_callT = S.now; if (S.host()) { tellCall(ph); return; }
+    if (!g_callKnown) return; CallNow a = callNow(ph); const bool wait = g_call.coming && !g_call.active; if (wait) hold(ph, true);
+    if (a.coming && !g_call.coming && !g_call.active) {                              // it was over before our phone was free
+        FProperty* m; void* w = waitingCalls(ph, m); std::vector<FGuid> ids; eachSetSlot(w, m->mapLayout[3], [&](u8* e, i32) { ids.push_back(*reinterpret_cast<FGuid*>(e + m->mapLayout[0])); });
+        for (auto& g : ids) { Call c(ph, "StopCall"); c.set("CallId", g); run(c); }
+    }
     if (a.active && (!g_call.active || !(a.tag == g_call.tag))) { logf("call %s is over", str(a.tag).c_str()); Call c(ph, "StopActiveCall"); run(c); }
     else if (g_call.active && !a.active) { if (g_callTaken || S.now - g_callTried < 3) return; logf("call %s rings", str(g_call.tag).c_str());                              // taken and gone: its sound cannot be played here
         g_callTried = S.now; Call c(ph, "StartCall"); c.set("CallTag", g_call.tag); c.setBool("onlyIfNotPlayedBefore", false); run(c); }      // it may have to wait for the pause between two calls
     else if (g_call.accepted && !a.accepted) { logf("call %s is answered", str(a.tag).c_str()); g_callTaken = true; Call c(ph, "AcceptCall"); run(c); }
+    if (!wait) hold(ph, false);                                                      // now a call that has just been put into the queue rings
 }
+
+// ---- notifications: everything the host's phone is told is told to the others as well.
+// A notification waits while somebody calls or a finished quest is celebrated. But when such a thing begins while a notification is on the screen, that one is taken away
+// and never comes back. On the host the call or the celebration was there first; here it comes a moment later, so what waited there waits here for the same reason.
+static bool busy(UObject* ph) {
+    CallNow a = callNow(ph); bool b = a.active || a.coming || g_hold; FProperty* m = prop(ph->cls, "NotificationBlockers"); if (b || !m) return b;
+    eachSetSlot(&m->at<u8>(ph), m->mapLayout[3], [&](u8* e, i32) { UObject* o = *reinterpret_cast<UObject**>(e); if (o && objName(o->cls) == "W_QuestFinishedNotification_C") b = true; }); return b;
+}
+static void notePost(HookCall& c) {
+    if (!S.host() || !S.anyLive() || (c.ret() && *static_cast<i32*>(c.ret()) == -1)) return;                                                        // -1: the application is not unlocked yet
+    mirrorNow("AvailableAppsTags"); mirrorNow("NotificationsStopList"); tellCall(c.self); Writer w; w.u8_(T_Note); writeParams(w, c.fn, c.parms); w.u8_(busy(c.self)); broadcast(M_Progress, w);
+}
+struct Note { std::vector<u8> b; double t; bool waits; }; static std::vector<Note> g_notes;
+static void hNote(Reader& r) {
+    UObject* ph = sub(SPhone); const u8* from = r.p; if (!ph) { r.p = r.e; return; } Call c(ph, "PushNotification"); if (!c.fn) return; readParams(r, c); if (r.bad) return;
+    const bool waits = r.left() && r.u8_() && !busy(ph); if (!waits && g_notes.empty()) run(c); else g_notes.push_back({{from, r.e}, S.now, waits});
+}
+static void noteTick(UObject* ph) {
+    if (g_notes.empty()) return; size_t k = 0; const bool now = busy(ph); for (; k < g_notes.size() && (now || !g_notes[k].waits || S.now - g_notes[k].t > 3); k++) { Reader r(g_notes[k].b.data(), g_notes[k].b.size()); Call c(ph, "PushNotification"); readParams(r, c); if (!r.bad) run(c); }
+    g_notes.erase(g_notes.begin(), g_notes.begin() + ptrdiff_t(k));
+}
+// What the host's phone was told after the world of a joining player was written down.
+int news() { UObject* ph = sub(SPhone); FProperty* l = ph ? prop(ph->cls, "Notifications") : nullptr; return l ? l->at<RawArray>(ph).num : 0; }
+static void tellMissed(Peer& p, UObject* ph) {
+    const int n = news(), from = std::max(p.news, n - 20); if (from >= n) return; FProperty* l = prop(ph->cls, "Notifications"); const UStruct* s = l->c->strct; Writer w; w.u8_(T_Missed); w.var(u64(n - from));
+    for (int i = from; i < n; i++) {
+        u8* e = l->at<RawArray>(ph).data + size_t(i) * size_t(l->c->elemSize); Call c(ph, "PushNotification"); if (!c.fn) return; auto put = [&](const char* arg, const char* field) { if (FProperty* q = prop(s, field)) c.setCopy(arg, e + q->offset); };
+        put("Message", "Message"); put("Tags", "GameplayTags"); put("MetaData", "ApplicationMetadata"); c.setBool("Display", true); writeParams(w, c.fn, c.buf);
+    }
+    send(p, M_Progress, w);
+}
+static void hMissed(Reader& r) {
+    UObject* ph = sub(SPhone); if (!ph) { r.p = r.e; return; } const u64 n = r.var(); u64 i = 0;
+    for (; i < n; i++) { Call c(ph, "PushNotification"); if (!c.fn) return; readParams(r, c); if (r.bad) return; run(c); }
+    logf("%d notifications came while this world was loading", int(i));
+}
+static void noNote(HookCall& c) { if (c.ret()) *static_cast<i32*>(c.ret()) = -1; }
 
 // ---- chats: the host's list of dialogues. Only what has changed is sent: the state of a dialogue (how far, which answers) by its id, short lists as a whole
 static const char* const LISTS[] = {"Charts", "PendingDialogues", "ActiveDialogues", "UnreadDialogues", "DialoguesByClient"}; constexpr int NL = 5;
@@ -97,10 +135,10 @@ static const GateDef g_gate[] = {
 };
 static const MirrorDef g_mirrored[] = {{SPhone, "AvailableAppsTags", nullptr, takeApps}, {SPhone, "NotificationsStopList", nullptr, takeAllowed}};
 
-static void pInit() { gates(g_gate, int(std::size(g_gate))); mirrors(g_mirrored, int(std::size(g_mirrored))); topic(T_Note, hNote); topic(T_Call, hCall); topic(T_Dialogue, hDialogue); }
-static void pReset() { g_call = {}; g_callKnown = false; g_callTried = -10; g_said.clear(); for (auto& h : g_listSaid) h = 0; }
+static void pInit() { gates(g_gate, int(std::size(g_gate))); mirrors(g_mirrored, int(std::size(g_mirrored))); topic(T_Note, hNote); topic(T_Missed, hMissed); topic(T_Call, hCall); topic(T_Dialogue, hDialogue); }
+static void pReset() { g_call = {}; g_callKnown = g_hold = false; g_callTried = -10; g_notes.clear(); g_said.clear(); for (auto& h : g_listSaid) h = 0; }
 static void pStart() { pReset(); if (S.host()) if (UObject* ph = sub(SPhone)) gated(ph, "PushNotification", nullptr, notePost); }
-static void pTick() { if (UObject* ph = sub(SPhone)) callTick(ph); if (S.host() && S.anyLive()) if (UObject* d = sub(SDialogue)) chatTick(d); }
-static void pPeerLive(Peer& p) { send(p, M_Progress, callMsg()); if (UObject* d = sub(SDialogue)) { Writer w; if (chatMsg(d, w, true)) broadcast(M_Progress, w); } }
+static void pTick() { if (UObject* ph = sub(SPhone)) { callTick(ph); if (S.client()) noteTick(ph); } if (S.host() && S.anyLive()) if (UObject* d = sub(SDialogue)) chatTick(d); }
+static void pPeerLive(Peer& p) { if (UObject* ph = sub(SPhone)) { tellCall(ph); tellMissed(p, ph); } send(p, M_Progress, callMsg()); if (UObject* d = sub(SDialogue)) { Writer w; if (chatMsg(d, w, true)) broadcast(M_Progress, w); } }
 const Part phone = {pInit, pReset, pReset, pStart, pTick, pPeerLive};
 }

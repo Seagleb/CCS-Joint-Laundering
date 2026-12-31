@@ -6,12 +6,12 @@ UObject* (*g_guidToObj)(const FGuid&) = nullptr;
 
 // ---- per-struct facts
 enum class Kind : u8 { Props, Raw, Inst, Opaque };
-struct SInfo { Kind k; std::vector<const FProperty*> props; };
+struct SInfo { Kind k; std::vector<const FProperty*> props; bool tags = false; };
 static std::unordered_map<const UStruct*, SInfo> g_info;
 static bool numeric(PT t) { return t >= PT::I8 && t <= PT::F64; }
 static const SInfo& info(const UStruct* s) {
     auto it = g_info.find(s); if (it != g_info.end()) return it->second;
-    SInfo r; r.k = Kind::Props; const std::string n = objName(s);
+    SInfo r; r.k = Kind::Props; const std::string n = objName(s); r.tags = n == "GameplayTagContainer";
     if (n == "InstancedStruct") r.k = Kind::Inst;
     else if (n == "DateTime" || n == "Timespan") r.k = Kind::Raw;
     else {
@@ -241,6 +241,7 @@ static u64 hashObj(const UObject* o) {
 u64 deepHashInst(const FInstancedStruct& i) { return i.type && i.mem ? mix(hashStr(i.type->name), deepHashStruct(i.type, i.mem)) : 5; }
 u64 deepHashStruct(const UStruct* s, const void* v) {
     const SInfo& n = info(s);
+    if (n.tags) { auto& t = *static_cast<const TArr<FName>*>(v); u64 h = 8; for (i32 i = 0; i < t.num; i++) h += mix(10, hashStr(t.data[i])); return h; }      // tags are a set: the game takes some away and adds them again, so their order is not the same on every PC
     switch (n.k) {
     case Kind::Raw: return hashBytes(v, s->size, 6);
     case Kind::Inst: return deepHashInst(*static_cast<const FInstancedStruct*>(v));

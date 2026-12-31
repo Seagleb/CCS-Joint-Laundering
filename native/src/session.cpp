@@ -1,5 +1,6 @@
 #include "guest.h"
 #include "marks.h"
+#include "outline.h"
 #include "session.h"
 #include "net.h"
 #include "objects.h"
@@ -65,7 +66,7 @@ static void dispatch(Peer& p, const u8* d, size_t n) {
 
 // ---- save file of the running game, made for a joining player
 static int g_saveState = 0;                                                    // 0 idle, 1 waiting for the game to write it, 2 ready, 3 failed
-static std::vector<u8> g_hostSave; static double g_saveT = 0;
+static std::vector<u8> g_hostSave; static double g_saveT = 0; static int g_saveNews = 0;
 static bool readFile(const std::string& p, std::vector<u8>& o) { FILE* f = _wfopen(reinterpret_cast<const wchar_t*>(toU16(p).c_str()), L"rb"); if (!f) return false; fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); o.resize(size_t(std::max(0L, n))); size_t r = fread(o.data(), 1, o.size(), f); fclose(f); return r == o.size() && n > 0; }
 static bool writeFile(const std::string& p, const std::vector<u8>& d) { FILE* f = _wfopen(reinterpret_cast<const wchar_t*>(toU16(p).c_str()), L"wb"); if (!f) return false; size_t r = fwrite(d.data(), 1, d.size(), f); fclose(f); return r == d.size(); }
 static UObject* inst(const char* cls) { return instanceOf(static_cast<UClass*>(find(cls)), nullptr); }
@@ -73,10 +74,11 @@ constexpr int HOST_SLOT = 91, CLIENT_SLOT = 90;                                /
 static std::string slotFile(int slot, bool full) { UObject* ss = inst("/Script/CashCleanerSim.SaveSubsystem"); Call c(ss, "FormatSaveSlot"); c.set("slotIndex", i32(slot)); c.setBool("fullPath", full); c.run(); return c.fn ? utf8(c.ret<RawArray>()) : ""; }
 static void onSaved(HookCall& c) { bool ok = c.parms[0]; g_saveState = ok && readFile(slotFile(HOST_SLOT, true), g_hostSave) ? 2 : 3; std::string f = slotFile(HOST_SLOT, true); _wremove(reinterpret_cast<const wchar_t*>(toU16(f).c_str())); logf("host save written: %d, %zu bytes", g_saveState == 2, g_hostSave.size()); }
 static void startHostSave() {
-    g_saveState = 1; g_saveT = S.now; UObject* ls = inst("/Script/LucidCore.LucidSaveSubsystem"); if (!ls) { g_saveState = 3; return; }
-    static Delegate sink = makeSink("/Script/LucidCore.LucidSaveSubsystem", "OnSaveResponded", onSaved);
-    Call p(ls, "PopulateSaveData"); p.set("saveDataClass", find("/Script/CashCleanerSim.CustomSaveData"));
-    FName tag = name("Save.Group.Gameplay"); struct Tags { TArr<FName> a, b; } tags; tags.a = {&tag, 1, 1}; p.setCopy("Groups", &tags); p.run(); UObject* data = p.ret<UObject*>();
+    g_saveState = 1; g_saveT = S.now; g_saveNews = progress::news(); UObject* ls = inst("/Script/LucidCore.LucidSaveSubsystem"); if (!ls) { g_saveState = 3; return; }
+    static Delegate sink = makeSink("/Script/LucidCore.LucidSaveSubsystem", "OnSaveResponded", onSaved); FName tag = name("Save.Group.Gameplay"); const double t = now_ms();
+    objects::beforeSave(); { Call g(ls, "GetSaveStates"); g.set("Group", tag); g.setBool("recollect", true); g.run(); } objects::afterSave();      // PopulateSaveData alone hands out what was collected for the last save of the game: an old world, in a new game none at all
+    logf("world collected in %.0f ms", now_ms() - t);
+    Call p(ls, "PopulateSaveData"); p.set("saveDataClass", find("/Script/CashCleanerSim.CustomSaveData")); struct Tags { TArr<FName> a, b; } tags; tags.a = {&tag, 1, 1}; p.setCopy("Groups", &tags); p.run(); UObject* data = p.ret<UObject*>();
     if (!data) { logf("PopulateSaveData gave nothing"); g_saveState = 3; return; }
     Call s(ls, "Save"); s.set("SaveData", data); s.set("Location", u8(0)); s.set("UserIndex", i32(0)); setFString(*static_cast<RawArray*>(s.ptr("Slot")), slotFile(HOST_SLOT, false)); s.set("Response", sink); s.set("Flags", i32(0)); s.run();
 }
@@ -101,7 +103,7 @@ static void pumpSaves() {
     if (g_saveState >= 2) {
         for (auto& p : S.peers) if (p.st == Phase::Syncing && p.save.empty()) {
             if (g_saveState == 3) { Writer w; w.str("The host could not write its save. Try joining again."); send(p, M_Refuse, w); continue; }
-            p.save = g_hostSave; p.savePos = 0; Writer w; w.var(p.save.size()); w.pod(hashBytes(p.save.data(), p.save.size())); send(p, M_SaveBegin, w);
+            p.save = g_hostSave; p.savePos = 0; p.news = g_saveNews; Writer w; w.var(p.save.size()); w.pod(hashBytes(p.save.data(), p.save.size())); send(p, M_SaveBegin, w);
         }
         g_saveState = 0; g_hostSave.clear();
     }
@@ -208,7 +210,7 @@ static void dropPeer(u32 conn) {                                                
 void tick(double dt) {
     LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); S.now = double(c.QuadPart) / double(f.QuadPart); S.dt = dt; S.tick++;
     bool changed = refreshWorld();
-    if (changed) { pruneHooks(); clearCaches(); objects::reset(); players::reset(); policy::reset(); marks::reset(); progress::reset(); ui::reset(); }
+    if (changed) { pruneHooks(); clearCaches(); objects::reset(); players::reset(); policy::reset(); marks::reset(); outline::reset(); progress::reset(); ui::reset(); }
     players::findLocal(); guest::tick(); loadworld::tick(); pumpJoinRequests(); ui::tick();
     if (S.role == Role::None) return;
     std::vector<NetEvent> ev; net::poll(ev);
@@ -232,6 +234,6 @@ void tick(double dt) {
         if (S.inGame) g_tOut = 0; else if (!g_tOut) g_tOut = S.now; else if (S.now - g_tOut > 1.5) { leave("You left the session"); return; }
     }
     static double tPing = 0; if (S.now - tPing > 1) { tPing = S.now; Writer w; w.pod(S.now); for (auto& p : S.peers) if (p.st != Phase::Connecting || S.client()) send(p, M_Ping, w, false); }
-    if (S.live()) { objects::tick(); players::tick(); policy::tick(); marks::tick(); progress::tick(); }
+    if (S.live()) { objects::tick(); players::tick(); policy::tick(); marks::tick(); outline::tick(); progress::tick(); }
 }
 }

@@ -1,4 +1,4 @@
-﻿"""Pattern-space relief bake. Two samples per axis, reduced after normal reconstruction."""
+"""Pattern-space relief bake. Two samples per axis, reduced after normal reconstruction."""
 from PIL import ImageDraw
 from scipy.ndimage import gaussian_filter
 import numpy as np
@@ -30,7 +30,18 @@ def artwork():
  d.line([(220,328),(235,330),(256,314)],ink,9)
  bubble(374,188,35);bubble(433,144,21);sparkle(40,176,44);sparkle(438,291,39);sparkle(302,50,34)
  return np.array(im.rotate(8,Image.Resampling.BICUBIC))
+exec(open('ink.py',encoding='utf-8-sig').read())
 art=artwork()
+# Mist is independent of the crisp stencil. Drips run under gravity.
+from scipy.ndimage import maximum_filter
+mask=art[:,:,3].astype('f')/255
+halo=gaussian_filter(maximum_filter(mask,23),10)
+draw=Image.fromarray(art)
+d=ImageDraw.Draw(draw)
+for x,y,k,r in [(142,397,66,5),(162,397,42,3),(355,370,57,6),(75,332,59,3),(406,293,82,4)]:
+ d.line((x,y,x,y+k),fill='#191c34',width=2*r)
+ d.ellipse((x-r-1,y+k-r,x+r+1,y+k+r+2),fill='#191c34')
+art=np.array(draw)
 def paint(w,h,key,m,owner):
  W,H=2*w,2*h
  c,r,b=materials[m]
@@ -54,7 +65,7 @@ def paint(w,h,key,m,owner):
  if cloth:
   hgt+=.078*np.sin(1.49*(X+Y))+.055*np.cos(1.67*(X-Y))+.11*noise(1)
   rough+=12
- if not key.endswith('End'):
+ if not key.endswith('End') and key not in ('body','waist','seat','leg','hood'): 
   border=np.minimum(Y,H-1-Y)
   shade*=.97+.052*(.5-v)+.053*hill(border-4,3)
   ao-=.081*hill(border,3)
@@ -65,154 +76,114 @@ def paint(w,h,key,m,owner):
   hgt+=.81*stitch-1.22*line+.58*hill(abs(distance)-width*1.53,width)
   shade+=.084*stitch-.137*line+.046*hill(abs(distance)-width*1.5,width)
   ao-=.08*line
- if key=='tail':
-  seam((H-1-Y)-10,X)
-  shade-=.11*hill(v,.29)
-  ao-=.26*hill(v,.34)
- if key in ('vest','thigh','shin','cap','shaft','belt','collar','strap','pouch','bib','flap','cargo','sock'):
-  seam(border-10,X)
- if key=='cap':
-  seam(((u*6)%1-.5)*W/6,Y)
-  # Embroidered pair of suds and a flash of reflected light
-  xx=(u-.5)*75;yy=(v-.645)*17
-  ring=np.sqrt((xx+.62)**2+(yy-.21)**2)
-  logo=(abs(ring-1.42)<.37)|(abs(np.sqrt((xx-1.42)**2+(yy+1.38)**2)-.65)<.27)|((abs(xx-1.61)*1.2+abs(yy-.9))<1.03)
-  col[logo]=[253,244,211];tint[logo]=0;hgt+=logo*.69
-  shade*=.86+.14*np.clip((1-v)*3,0,1)
- if key in ('thigh','shin','vest'):
-  seam((abs(u-.5)-.25)*W,Y)
-  shade*=1-.082*hill(abs(u-.5)-.25,.064)
- if key=='vest':
-  seam((v-.207+.056*np.cos(4*pi*u))*H,X,4.6)
-  # Trace the fixed side of the rotating armhole with a shallow welt.
-  # End the stitching at the transverse yoke seam.
-  half=np.abs(u-.5)
-  wrap=np.abs(half-.25)
-  width=.057+.042*hill(v-.101,.112)
-  d=(wrap-width+.005*np.tanh((half-.25)*22))*W
-  fade=np.clip((.207-.056*np.cos(4*pi*u)-v)*44,0,1)
-  thread=hill(d-6,1.96)*np.clip(.65+.64*np.sin(.45*Y),0,1)
-  shade+=fade*(.066*thread-.106*hill(d,3.8)+.035*hill(d-5,3))
-  hgt+=fade*(.76*thread-1.11*hill(d,3.8)+.47*hill(d-5,3))
-  ao-=.15*hill(v-.917,.096)+.19*hill(v,.087)+.15*hill(u-.5,.019)
-  shade-=.09*hill(v-.765,.021)*(1+.35*np.cos(27*u))+.039*hill(v-.86,.073)
-  shade+=.04*hill(v-.729,.017)
-  # Recess the slash pockets in the same cloth. Rounded welts follow
-  # the curved surface without any shadow-casting floating geometry.
-  along=(abs(u-.5)-.094)*101
-  down=(v-.608)*75
-  length=.72*along+.694*down
-  gap=.72*down-.694*along
-  tip=np.maximum(0,abs(length)-4.83)
-  dist=np.hypot(tip,gap)
-  lip=np.hypot(tip,gap-.89)
-  cut=np.clip((.51-dist)*6+.5,0,1)
-  shade+=.084*hill(lip,.61)-.24*hill(lip-.71,.18)-.08*hill(lip-1.04,.32)
-  tint*=1-cut
-  col+=cut[:,:,None]*([30,34,52]-col)
-  hgt+=2.14*hill(lip,.61)-2.38*hill(dist,.39)
-  ao-=.18*hill(dist,.81)
+ def crease(d,width,amount):
+  nonlocal shade,hgt,ao
+  valley=hill(d,width)
+  roll=hill(d+1.68*width,1.34*width)
+  shade+=amount*(.062*roll-.112*valley)
+  hgt+=amount*(2.47*roll-2.55*valley)
+  ao-=.057*amount*valley
+ side=1 if owner.endswith('L') else -1
+ if key=='seat':ao-=.22
+ if key=='leg':
+  seam((abs(u-.5)-.25)*W,Y,2.9*np.clip(v/.09,.09,1))
+  seam((v-.946)*H,X)
+  ao-=.22*hill(v,.13)+.14*hill(v-1,.078)
+  shade-=.093*hill((u-.5)*side+.238,.116)
+  shade+=.054*hill(u-.54,.135)
+  for i,(z,rate,size) in enumerate([(.25,.34,.014),(.344,-.35,.012),(.427,.39,.013),(.532,-.21,.014),(.68,.32,.016),(.763,-.41,.013),(.827,.21,.011),(.907,-.16,.012)]):
+   t=(u-.5)*side
+   a=t+.128*np.cos(i*1.84+side)
+   crease(v-z-a*rate*side+.019*np.sin(13*a+i*2.13+side),size,hill(a,.106)*.72)
+  # Two oblique drag folds from the rear seam towards the legs.
+  rear=((u+.5)%1-.5)*side
+  crease(v-.093+.022*side+.29*rear+.012*np.cos(14*rear+side),.015,hill(rear-.014,.103)*(.58-.14*side)*smooth(v/.03))
+  crease(v-.163-.021*side+.16*rear+.018*np.sin(15*rear+side),.014,hill(rear+.062,.103)*.45)
+  t=(u-.5)*2*pi
+  crease(v-.911+.029*side*np.sin(t)+.009*np.cos(t),.014,1.12*smooth((side*np.sin(t)+.85)/1.12))
+  for i in range(4):
+   crease(v-.416-.052*i+.037*np.cos(u*13+1.12*i),.012,hill(np.minimum(u,1-u),.14)*.94)
+ if key=='sleeve':
+  seam((u-.5+.25*side)*W,Y)
+  seam(v*H-11,X,3.1)
+  t=(u-.5)*2*pi
+  a=side*np.sin(t)
+  c=np.cos(t)
+  # Match broad troughs in the pattern to the sculpted elbow rings.
+  crease(v-.403-.008*side-.057*a,.018,smooth((c+.70)/1.49)*(.93+.29*a))
+  crease(v-.518+.01*side+.051*a,.019,smooth((c+.65)/1.46)*(.69-.28*a))
+  crease(v-.724-.021*a,.015,.72+.22*a+.20*c)
+  crease(v-.673+.029*a,.014,.74*hill(a-.72,.53)*hill(c,.89))
+ if key=='body':
+  # Pull from the armholes inwards, fading well before the ties.
+  dist=abs(u-.5)
+  reach=hill(dist-.124,.053)*smooth((.17-dist)/.023)
+  crease(v-.604-1.74*(dist-.135),.023,reach*1.04)
+  crease(v-.685+.77*(dist-.135),.019,reach*.61)
+ if key=='hood':
+  for i in range(3):
+   crease(v-.67-.096*i+.09*np.cos(2*pi*u+i*.32)+.037*np.sin(13*u+2*i),.021,hill(abs(u-.5)-.233,.132))
+ if key=='waist':
+  for i in range(3):
+   crease(v-.49-.107*i+.077*np.sin(4*pi*u+1.41*i)+.053*np.cos(6*pi*u+2.1*i),.034,.67*(1-hill(u-.5,.178)))
+ if key in ('cargo','flap','wrap','sling'):
+  seam(border-8,X,2)
+ if key=='cup':
+  # Recessed stripe on the sidewall, bleached by wear near the floor.
+  stripe=np.clip((.054-abs(v-.306))*52,0,1)
+  col+=stripe[:,:,None]*([218,218,218]-col)
+  tint[:]=stripe
+  shade-=.19*hill(v-1,.23)
+  hgt-=.6*hill(v-.306,.047)
+  rough-=16
+ if key=='shoe':
+  seam((abs(u-.5)-.148+.065*np.sin(4*v))*W,Y,2)
+  panel=hill(abs(u-.5)-.255,.082)
+  stripe=(v-.6-.15*np.cos(4*pi*u))
+  wear=panel*np.clip((.074-abs(stripe))*39,0,1)
+  col+=wear[:,:,None]*([158,170,185]-col)
+  hgt+=.83*wear
+  shade-=.23*hill(v,.24)
+  shade+=.094*hill(v-.715,.08)
+ if key=='can':
+  stripe=np.cos(u*pi*8+v*9)>0
+  col[stripe]=[232,36,117]
+  col[abs(v-.17)<.086]=[36,43,65]
+
+ if key=='body':
   a=(u+.5)%1-.5
-  ix=(a/.262+.5)*479;iy=((v-.189)/.396)*479
+  ix=(a/.294+.5)*479;iy=((v-.176)/.80)*479
   # Area filter in pattern space before transfer to the island.
   from scipy.ndimage import map_coordinates
+  mist=map_coordinates(halo,[iy,ix],order=1)*np.clip(.53+.24*fine+.14*broad,0,1)
+  tint*=1-mist
+  col+=mist[:,:,None]*([249,51,146]-col)
   decal=np.stack([map_coordinates(channel,[iy,ix],order=1,mode='constant') for channel in art.transpose(2,0,1)],2)
   alpha=decal[:,:,3]/255*((ix>0)&(ix<479)&(iy>0)&(iy<479))
   tint*=1-alpha;col=col*(1-alpha[:,:,None])+decal[:,:,:3]*alpha[:,:,None];hgt+=.16*alpha
   rough-=alpha*26
+ if key=='hood':
+  fade=1+4*hill(u-.5,.133)
+  seam((v-.099)*H*fade,X,3.4)
+  seam((v-.135)*H*fade,X,2.2)
+  seam((np.minimum(u,1-u)-.057)*W,Y,3.1)
+  shade-=.19*hill(v-1,.14)
  if key=='sleeve':
-  # The top closes at a small polar chart. Keep the crown continuous.
-  shade+=.11*hill(v,.067)
-  hgt*=np.clip(v*13,0,1)
-  # Dark rib knit wraps under the edge and into the facing.
-  trim=np.clip((v-knit_start)*H+.5,0,1)
-  inside=np.clip((v-knit_end)*22,0,1)
-  rib=np.cos(2*pi*58*u)*trim*(1-inside)
-  col+=trim[:,:,None]*([62,69,89]-col)
-  tint*=1-trim
-  rough+=trim*17
-  hgt+=.32*rib
-  shade+=.07*rib-.36*inside
-  ao-=.32*inside
-  seam((v-knit_start+.019)*H,X)
-  # Broad drag fold below the deltoid, with a soft lit return.
-  drag=(v-.49+.031*np.cos(4*pi*u+.7)+.034*np.cos(2*pi*u))
-  hgt+=2.8*hill(drag,.047)-1.5*hill(drag-.052,.032)
-  shade+=.033*hill(drag,.047)-.043*hill(drag-.052,.032)
- if key in ('thigh','shin'):
-  ao-=.23*hill(v,.17)+.14*hill(v-1,.18)
-  shade+=.08*hill(u-.5,.11)
-  for i in range(4):
-   f=(v-.63-.1*i+.065*np.sin(u*12+i*2.4))*H
-   hgt+=1.65*hill(f,10)-1.2*hill(f-14,7)
-   shade+=.045*hill(f,10)-.077*hill(f-14,8)
- if m=='leather':
-  hgt+=.11*noise(1.4)
-  rough+=noise(3)*7
- if m in ('rubber','slate','sole'):
-  hgt*=.26
-  shade=1+(shade-1)*.66
- if key=='seat':
-  seam(np.minimum(u,1-u)*W,Y,2.45)
-  shade-=.083*hill(v-.79,.33)
- # Use the same drill on the seat and the curved inside-leg panels.
- side=1 if owner.endswith('L') else -1
- if key=='thigh':
-  across=side*(u-.5)
-  cut=-.102-.089*np.clip((v-.23)*2.1,0,1)+.015*np.cos(9*v)
-  rear=.461-.141*(.5+.5*np.tanh((.334-v)*13))
-  # Wrap from the inner thigh, across the back, toward the pocket.
-  panel=np.maximum(cut-across,across-rear)
-  weight=np.clip((.85-v)*14,0,1)
-  inset=np.clip(.5+panel*151,0,1)*weight
-  shade-=.118*inset
-  rough-=14*inset
-  seam(panel*W,Y,2.15)
-  # Folds radiating away from the fork and compressed above the knee.
-  for y0,angle,reach in [(.36,.54,.21),(.415,.33,.17),(.66,-.44,.25),(.713,.31,.23)]:
-   q=v-y0-angle*across+side*(.014+.039*across)*np.cos(14*y0)
-   fade=.82*hill(across+.061,reach)
-   shade+=fade*(.061*hill(q,.022)-.096*hill(q-.022,.013))
-   hgt+=fade*(2.45*hill(q,.019)-1.9*hill(q-.02,.016))
-  # Muted wipe marks just in front of the cargo pocket.
-  wipe=hill(across-.115-.17*(v-.39),.041)*hill(v-.39+.036*side,.077)
-  wipe*=np.clip(.58+.26*broad+.09*fine,0,1)
-  shade-=.157*wipe
-  rough-=33*wipe
- if key=='seat':
-  shade-=.119+.052*hill(v-1,.4)
-  rough-=14
- if key in ('thigh','shin'):
-  rear=np.minimum(u,1-u)
-  level=.762 if key=='thigh' else .351
-  q=v-level+.051*np.cos(19*rear)
-  press=hill(rear,.17)
-  hgt+=press*(3*hill(q,.021)-1.8*hill(q-.028,.016))
-  shade+=press*(.068*hill(q,.018)-.116*hill(q-.029,.016))
- # Edge polish follows the mouldings. Keep soft dust separate from rubs.
- if key in ('shoe','sole','tread','fox','plate','knee','belt','sleeve','cuff','bootlip'):
-  broken=np.clip(.58+.27*broad+.12*fine,0,1)
-  dust=rub=0
-  if key=='shoe':
-   toe=hill(u-.5,.126)
-   dust=.135*hill(v-1,.206)+.13*toe*hill(v-.77,.14)
-   rub=toe*(.21*hill(v-.775+.24*(u-.49)*side,.026)+.13*hill(v-.83,.053))
-  if key in ('sole','tread','fox'):
-   dust=(.15 if key!='fox' else .055)*(.53+.47*v)
-   rub=.19*hill(v-.22,.087)
-  if key in ('plate','knee'):
-   rub=(.18*hill(v-.73,.065)+.11*hill(v-.45,.093))*hill(u-.47,.265)
-   dust=.09*hill(v-.58,.3)*hill(u-.5,.2)
-  if key=='belt':rub=.23*hill(border-7,4)
-  if key=='sleeve':rub=.16*hill(v-knit_end+.022,.014)
-  if key in ('bootlip','cuff'):rub=.12*hill(border-4,3)
-  dust=dust*(.44+.56*broken)
-  rub=rub*broken
-  if m=='team' and key=='cuff':
-   shade+=rub
-  else:
-   col+=np.asarray(dust)[...,None]*([155,144,128]-col)+np.asarray(rub)[...,None]*([181,186,194]-col)
-  rough+=dust*180-rub*145
+  shade*=1-.27*(v>knit_start)-.21*(v>knit_end)
+ if key=='waist':
+  shade*=1-.25*(v>.786)
+  rib=np.cos(2*pi*116*u)*(v>.786)
+  hgt+=.53*rib;shade+=.073*rib
+  seam((v-.775)*H,X)
+ if key=='pocket':
+  seam(border-11,X)
+  seam((abs(u-.5)-.204)*W,Y)
+  shade*=.969
+ if key=='cord':hgt+=.45*np.sin(.76*X+.84*Y)
+ if key=='sleeve':
+  rib=np.cos(2*pi*49*u)*(v>knit_start)*(v<knit_end)
+  hgt+=.59*rib;shade+=.084*rib
+  seam((v-knit_start+.013)*H,X)
  if key=='mask':
   # The soft respirator seal turns under the harder cheek panels.
   dist=abs(u-.5)-.284-.035*np.cos((v-.51)*6.28)
@@ -232,18 +203,8 @@ def paint(w,h,key,m,owner):
   shade=1-.21*hill(abs(y)-1,.16)+fine*.003
   hgt*=.12
   rough=48+broad*3
- # Roll the reinforced panel into the hidden thigh pole without
- # shrinking the seam and the edge highlight into a bright button.
- if key=='thigh':
-  blend=np.clip(v/.112,0,1)
-  blend=blend*blend*(3-2*blend)
-  shade=.846+blend*(shade-.846)
-  hgt*=blend
-  ao=.84+blend*(ao-.84)
- if key in ('seatEnd','thighEnd'):
-  ao*=.84
-  col*=.846
-  hgt*=.15
+ if key in ('body','sleeve','leg','shoe'):
+  ink(u,v,key,owner,col,tint,shade,hgt,rough,fine,broad)
  def reduce(a):
   return np.clip(a.reshape(h,2,w,2,-1).mean((1,3)),0,255).astype('uint8')
  dy,dx=np.gradient(hgt)

@@ -6,8 +6,8 @@
 
 namespace coop {
 using namespace ue;
-#define CCS_VERSION "1.0"                                                        // what players see
-constexpr u32 PROTO = 100;                                                     // raise it with every change of a message or of the order in the gate tables: both PCs must have the same number
+#define CCS_VERSION "1.1"                                                        // what players see
+constexpr u32 PROTO = 110;                                                     // raise it with every change of a message or of the order in the gate tables: both PCs must have the same number
 constexpr u32 TESTED_BUILD = 0x933f7e32;                                          // gameBuild() of game version 1.7.5.1419, which this version of the mod was made with
 constexpr u16 PORT = 27488; constexpr int MAX_PLAYERS = 8;
 
@@ -23,7 +23,7 @@ enum class Role : u8 { None, Host, Client };
 enum class Phase : u8 { Idle, Connecting, Syncing, Loading, Live };           // for a client: its own progress; for a peer on the host: that peer's progress
 struct Peer {
     u8 id = 0; u32 conn = 0; std::string name; u64 steam = 0; Phase st = Phase::Connecting; std::vector<u8> frag; double tOpen = 0, tJoin = 0, tKick = 0; double rtt = 0;
-    std::vector<u8> save; size_t savePos = 0;                                   // host: file being sent
+    std::vector<u8> save; size_t savePos = 0; int news = 0;                     // host: file being sent; how many notifications there were when it was written
 };
 struct Session {
     Role role = Role::None; Phase phase = Phase::Idle; u8 me = 0; std::vector<Peer> peers;       // host: clients; client: just the host

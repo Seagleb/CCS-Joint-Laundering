@@ -1,6 +1,7 @@
 #include "objects.h"
 #include "players.h"
 #include "policy.h"
+#include "outline.h"
 #include <cmath>
 #include <algorithm>
 #include <unordered_set>
@@ -38,9 +39,11 @@ static std::unordered_map<UClass*, ClassInfo> g_cls;
 static std::unordered_map<FGuid, u64, GuidHash> g_bankSent;                    // stored states the other side has (hash)
 static std::unordered_map<FGuid, u8, GuidHash> g_limbo;                        // host: objects a client has put away (its inventory)
 static std::vector<std::pair<u8, FGuid>> g_fix;                                // host: corrections to send at the end of the tick
+static std::vector<std::pair<FGuid, FGuid>> g_into;                             // host: (thing, what a client has put it into) of the batch that is being worked off
 static u32 g_stamp = 0; static size_t g_cursor = 0; static i32 g_bankCursor = 0;
 struct Change { u64 h = 0; double tSeen = 0, tSent = 0; };                     // a stored thing whose latest state the others do not have yet
 static std::unordered_map<FGuid, Change, GuidHash> g_changing; static std::vector<FGuid> g_queue; static size_t g_queuePos = 0;
+struct Picture { double first = 0, last = 0; }; static std::unordered_set<FGuid, GuidHash> g_washed; static std::unordered_map<FGuid, Picture, GuidHash> g_redraw;      // stored things that look different by now, and what they are in
 static u32 g_moveSeq = 0; static std::unordered_map<int, u32> g_lastSeq;          // movement is sent unreliably: number the batches so that late ones are ignored
 static bool g_ready = false;                                                   // client: the host's table has been applied
 static void scanNowAll(); static void scanList(); static void outOwn(Obj& r, int except = -1);
@@ -68,6 +71,7 @@ ClassInfo* classInfo(UClass* c) {
             i.save.push_back(p);
         }
     for (const char* n : {"BP_MoneyBlock_C", "BP_CoinBlock_C", "BP_GoldIngotBlock_C", "BP_MoneyStack_C"}) if (i.name == n) i.flags |= CF_InHand;
+    for (const char* n : {"BP_MoneyPile_C", "BP_CoinPile_C", "BP_MoneyPackPile_C", "BP_MoneyStack_C", "BP_MoneyCoinStack_C", "BP_MoneyBlock_C", "BP_CoinBlock_C", "BP_GoldIngotBlock_C", "BP_MoneyPack_C", "BP_MoneyCoinRoll_C", "BP_CoinWrappedBlock_C", "BP_MoneyWrappedBlock_C"}) if (i.name == n) i.flags |= CF_Loose;
     if (prop(c, "PhysicsAttachObject")) i.flags |= CF_Push;
     if (UFunction* f = func(c, "BndEvt__BP_MoneyStack_CompositionObject_K2Node_ComponentBoundEvent_4_InnerStatesDelegate__DelegateSignature")) hook(f, onTakenOut);
     policy::setupClass(i); return &i;
@@ -111,7 +115,7 @@ static void forget(Obj* r) {
 }
 void reset() {
     for (auto* r : g_all) delete r;
-    g_all.clear(); g_ptr.clear(); g_id.clear(); g_cls.clear(); g_bankSent.clear(); g_changing.clear(); g_queue.clear(); g_queuePos = 0; g_limbo.clear(); g_fix.clear(); g_ready = false; g_cursor = 0; g_bankCursor = 0; g_lastSeq.clear();
+    g_all.clear(); g_ptr.clear(); g_id.clear(); g_cls.clear(); g_bankSent.clear(); g_changing.clear(); g_queue.clear(); g_queuePos = 0; g_limbo.clear(); g_fix.clear(); g_into.clear(); g_washed.clear(); g_redraw.clear(); g_ready = false; g_cursor = 0; g_bankCursor = 0; g_lastSeq.clear();
 }
 Obj* adopt(UObject* o) {
     if (!o || !G.IO || !isA(o, G.IO) || !guidOf(o).valid()) return nullptr;
@@ -144,7 +148,7 @@ static void heldTag(UObject* o, bool on) {                                     /
     static const FName tag = name("Object.Status.PickedUp"); UObject* h = COMP(o, "GameplayTags"); if (!h) return;
     Call c(h, on ? "AddTag" : "RemoveTag"); c.set("Tag", tag); if (!on) c.setBool("exact", true); c.setBool("silent", false); c.run();
 }
-static void remoteHeld(Obj& r, bool on) { if (r.held == on) return; r.held = on; if (on) heldTag(r.o, true); else if (!(r.ci->flags & CF_InHand)) heldTag(r.o, false); collide(r.o, !on); pickable(r, !on); if (r.ci->flags & CF_Carrier) policy::carrier::afterHeld(r, on); }      // the tag goes first: the game works out again whether it can be taken when the block goes. A pile block must fall apart only on the PC of whoever let go of it
+static void remoteHeld(Obj& r, bool on) { if (r.held == on) return; r.held = on; if (on) { heldTag(r.o, true); outline::taken(r.o); } else if (!(r.ci->flags & CF_InHand)) heldTag(r.o, false); collide(r.o, !on); pickable(r, !on); if (r.ci->flags & CF_Carrier) policy::carrier::afterHeld(r, on); }      // the tag goes first: the game works out again whether it can be taken when the block goes. A pile block must fall apart only on the PC of whoever let go of it
 static void ourTurn(Obj& r) { remoteHeld(r, false); if (r.ci->flags & CF_InHand) heldTag(r.o, false); }      // nobody else decides about it any more
 static bool mine(UObject* o) { return players::localHolds(o); }
 static Obj* carrierOf(const Obj& r) {                                          // the load of a sack truck, a drawer in its shelf
@@ -191,7 +195,7 @@ static void flush(int except = -1, Peer* only = nullptr) {
     put(M_Bank, O.bank, O.nBank); put(M_State, O.state, O.nState); put(M_Spawn, O.spawn, O.nSpawn); put(M_Despawn, O.gone, O.nGone);
     if (m.b.empty()) return; if (only) send(*only, M_Batch, m); else broadcast(M_Batch, m, true, except);
 }
-void flushNow() { flush(); }
+void flushNow() { for (auto* r : g_all) if (r->news) { scanList(); break; } flush(); }
 static void needBank(const FGuid* ids, i32 count, int depth = 0) {             // states of everything inside, that the other side does not have yet
     if (depth > 6) return;
     for (i32 i = 0; i < count; i++) {
@@ -268,7 +272,7 @@ static void outState(Obj& r, u32 mask, const u64* now, bool forceFull = false) {
 }
 static bool talking() { return S.client() ? g_ready : S.anyLive(); }
 bool scanNow(Obj& r) {
-    if (!valid(r) || (r.ci->flags & (CF_LocalOnly | CF_NoState))) return false;
+    if (r.news || !valid(r) || (r.ci->flags & (CF_LocalOnly | CF_NoState))) return false;
     u64 p[P_COUNT]; fingerprint(r, p); u32 mask = 0; for (int i = 0; i < P_COUNT; i++) if (p[i] != r.part[i]) mask |= 1u << i;
     if (!mask) return false;
     if (S.client() && S.now < r.quiet) {                                        // after-effects of something the host sent; contents are always real changes
@@ -284,8 +288,17 @@ bool scanNow(Obj& r) {
 void commit(UObject* o) { if (!talking()) return; Obj* r = adopt(o); if (!r || r->o != o) return; r->quiet = 0; r->tSent = 0; scanNow(*r); }
 
 // ---- applying what others send
+// The game decides whether the contents of a box can be seen in SetClosed, when somebody moves its lid. Loading a state moves the lid alone: the box would
+// look empty for everybody but the player who has opened it, until they close and open it themselves.
+static void moveLid(Obj& r, TArr<FInstancedStruct>& data) {
+    static const FName lid = name("InteractiveObjectData_Container"); UObject* c = COMP(r.o, "ContainerComponent"); if (!c) return;
+    for (i32 i = 0; i < data.num; i++) if (data[i].type && data[i].type->name == lid) {
+        bool closed = prop(data[i].type, "bClosed")->at<u8>(data[i].mem) != 0; if ((PROP(c, "bClosed")->at<u8>(c) != 0) == closed) return;
+        Call k(c, "SetClosed"); k.setBool("closed", closed); k.setBool("countOpening", false); k.run(); return;
+    }
+}
 static void overrideData(Obj& r, TArr<FInstancedStruct>& data) {
-    if (!data.num) return; u8* o = reinterpret_cast<u8*>(r.o); std::vector<u64> keep; for (i32 off : r.ci->timerIds) keep.push_back(*reinterpret_cast<u64*>(o + off));
+    if (!data.num) return; moveLid(r, data); if (!valid(r)) return; u8* o = reinterpret_cast<u8*>(r.o); std::vector<u64> keep; for (i32 off : r.ci->timerIds) keep.push_back(*reinterpret_cast<u64*>(o + off));
     Call c(r.o, "OverrideData"); if (!c.fn) return; std::swap(*static_cast<TArr<FInstancedStruct>*>(c.ptr("Data")), data); c.setBool("notify", true); c.run();
     for (size_t i = 0; i < keep.size(); i++) *reinterpret_cast<u64*>(o + r.ci->timerIds[i]) = keep[i];
 }
@@ -326,6 +339,8 @@ static void settle(Obj& r, u8 flags) {                                          
     if (sim) sleep(r);
     r.moving = false; r.restFlags = flags; if (r.root) r.last = r.auth = worldXf(r.root); r.tFix = S.now;
 }
+// Host: what a client moved is ours again. It may be in the middle of the air, so it must not go to sleep where it is.
+static void takeBack(Obj& r, u8 flags) { r.owner = 0; r.restPending = false; settle(r, flags); if (flags & X_Sim) wake(r); r.moving = true; r.tMove = S.now; outOwn(r); }
 struct SpawnInfo { FVector p; FQuat q; float scale; u8 owner, flags; u64 hash; };
 static Obj* applySpawn(TmpState& st, const SpawnInfo& i) {
     FGuid g = idOf(st.b); Obj* r = known(g); if (r && !valid(*r)) { forget(r); r = nullptr; }
@@ -366,7 +381,7 @@ static void sendCorrections() {                                                 
 static void hBank(Peer& from, Reader& r) {
     u64 n = r.var(); Writer fwd; u32 nf = 0;
     for (u64 i = 0; i < n && !r.bad; i++) {
-        TmpState st; readState(r, st.b); if (r.bad) break; FGuid g = idOf(st.b); bankStore(st.b); u8* s = bankFind(g); if (!s) continue; g_bankSent[g] = stateHash(s);
+        TmpState st; readState(r, st.b); if (r.bad) break; FGuid g = idOf(st.b); u64 was = storedHash(g); bankStore(st.b); u8* s = bankFind(g); if (!s) continue; g_bankSent[g] = stateHash(s); if (was && was != storedHash(g)) g_washed.insert(g);
         if (S.host() && S.peers.size() > 1) { writeState(fwd, s); nf++; }
     }
     if (nf && g_batch) { O.bank.raw(fwd.b.data(), fwd.b.size()); O.nBank += nf; }
@@ -377,11 +392,14 @@ static void hSpawn(Peer& from, Reader& r) {
     for (u64 k = 0; k < n && !r.bad; k++) {
         bool newer = false; TmpState st; readState(r, st.b); SpawnInfo i; rXf(r, i.p, i.q); i.scale = r.pod<float>(); i.owner = r.u8_(); i.flags = r.u8_(); i.hash = r.pod<u64>(); if (r.bad) return; FGuid g = idOf(st.b);
         if (S.host()) {
-            Obj* e = known(g); if (e && valid(*e) && e->owner != from.id && (e->held || mine(e->o) || e->owner != 0)) { logf("host: %s wanted %s, but someone else has it", from.name.c_str(), e->ci->name.c_str()); correct(from, g); continue; }
+            Obj* e = get(g); const bool had = e && valid(*e); e = known(g); if (e && valid(*e) && !had) { e->news = true; e->tMade = S.now; }
+            if (e && valid(*e) && e->owner == 0 && S.now - e->tMade < 2) continue;      // both have just made it: ours counts, and the other PC hears of it
+            if (e && valid(*e) && e->owner != from.id && (e->held || mine(e->o) || e->owner != 0)) { logf("host: %s wanted %s, but someone else has it", from.name.c_str(), e->ci->name.c_str()); correct(from, g); continue; }
             i.owner = from.id; i.flags |= X_Moving; g_limbo.erase(g);
             if (!e) { u8* s = bankFind(g); auto sent = g_bankSent.find(g); if (s && sent != g_bankSent.end() && stateHash(s) != sent->second) { Writer w; writeState(w, s); Reader c(w.b.data(), w.b.size()); readState(c, st.b); newer = !c.bad; } }
         }
-        takeOut(g); Obj* o = applySpawn(st, i); if (!o) continue;
+        std::vector<FGuid> in; if (S.host()) if (auto* a = innerOfState(st.b)) in.assign(a->data, a->data + a->num);
+        takeOut(g); Obj* o = applySpawn(st, i); if (!o) continue; for (auto& x : in) g_into.push_back({x, g});
         if (newer) { logf("%s took out a %s before its last changes had arrived", from.name.c_str(), o->ci->name.c_str()); again.push_back(g); }
         if (S.host() && S.peers.size() > 1) outSpawn(*o);
     }
@@ -429,7 +447,7 @@ static void hState(Peer& from, Reader& r) {
                 for (auto& a : add) if (!C.count(a)) next.push_back(a);
                 std::vector<FGuid> b; std::unordered_set<FGuid, GuidHash> B; for (auto& x : o->inner) if (!D.count(x)) { b.push_back(x); B.insert(x); } for (auto& a : add) if (!B.count(a)) b.push_back(a); o->inner = b;
             }
-            if (S.host()) for (auto& a : add) g_limbo.erase(a);
+            if (S.host()) for (auto& a : add) { g_limbo.erase(a); g_into.push_back({a, g}); }
             if (!policy::customInner(*o, next, del, add)) setInner(*o, next);
         }
         if ((mask >> P_Stickers & 1) && !same && valid(*o) && stickersGone(tmp)) clearStickers(*o);
@@ -449,13 +467,33 @@ static void hState(Peer& from, Reader& r) {
         }
     }
 }
+// Host: what a client has put into something must not be anywhere else as well. Two players may have reached into one pile at the same moment, or the host has poured
+// that pile into another one meanwhile. What somebody else holds keeps what is in it, and what lies about by itself stays. Otherwise the client is right.
+static void noDoubles(Peer& from) {
+    if (g_into.empty()) return; scanList();                                     // what our own player has just taken counts too
+    std::unordered_map<FGuid, FGuid, GuidHash> to; for (auto& p : g_into) if (Obj* t = get(p.second)) if (valid(*t)) to[p.first] = p.second; g_into.clear();
+    std::unordered_map<FGuid, std::unordered_set<FGuid, GuidHash>, GuidHash> lost; for (auto& t : to) if (Obj* w = get(t.first)) if (valid(*w)) lost[t.second].insert(t.first);
+    for (size_t k = 0; k < g_all.size(); k++) {
+        Obj* q = g_all[k]; if ((q->ci->flags & CF_Counter) || !valid(*q)) continue; auto* in = innerOf(q->o); if (!in || !in->num) continue; std::vector<FGuid> twice, rest;
+        for (i32 i = 0; i < in->num; i++) { auto it = to.find(in->data[i]); (it != to.end() && !(it->second == q->g) ? twice : rest).push_back(in->data[i]); }
+        if (twice.empty()) continue;
+        if (q->held || mine(q->o) || (q->owner != 0 && q->owner != from.id)) for (auto& g : twice) lost[to[g]].insert(g); else { changeInner(*q, rest); touch(*q); }
+    }
+    for (auto& l : lost) {
+        Obj* t = get(l.first); auto* in = t && valid(*t) ? innerOf(t->o) : nullptr; if (!in) continue; std::vector<FGuid> rest; for (i32 i = 0; i < in->num; i++) if (!l.second.count(in->data[i])) rest.push_back(in->data[i]);
+        logf("%s took %zu things that somebody else has already: %zu stay in the %s", from.name.c_str(), l.second.size(), rest.size(), t->ci->name.c_str());
+        if (rest.empty() && (t->ci->flags & CF_Loose)) { outGone(l.first, 0); despawn(l.first, false); continue; }
+        changeInner(*t, rest); if (!valid(*t)) continue; u64 now[P_COUNT]; fingerprint(*t, now); outState(*t, 1u << P_Inner, now, true);
+    }
+    flush();
+}
 static void hBatch(Peer& from, Reader& r) {
     g_batch++; g_conflicts.clear();
     while (r.left() && !r.bad) {
         u8 t = r.u8_(); u32 n = r.pod<u32>(); if (r.bad || n > r.left()) { r.bad = true; break; } Reader q(r.p, n); r.p += n;
         if (t == M_Bank) hBank(from, q); else if (t == M_State) hState(from, q); else if (t == M_Spawn) hSpawn(from, q); else if (t == M_Despawn) hDespawn(from, q); else q.bad = true; if (q.bad) r.bad = true;
     }
-    g_batch--; if (!S.host()) return; flush(from.id);
+    g_batch--; if (!S.host()) return; flush(from.id); noDoubles(from);
     for (auto& c : g_conflicts) if (Obj* o = get(c.first)) if (valid(*o)) { u64 now[P_COUNT]; fingerprint(*o, now); outState(*o, c.second, now, true); }
     if (!g_conflicts.empty()) flush();
 }
@@ -479,6 +517,7 @@ static void hMove(Peer& from, Reader& r) {
 static void outRest(Obj& r, int except = -1) { u8 fl = flagsOf(r) & (X_Sim | X_Frozen); Writer w; w.pod(r.g); wXf(w, r.last); w.u8_(fl); w.pod(g_moveSeq); broadcast(M_Rest, w, true, except); r.auth = r.last; r.restFlags = fl; }
 void sayRest(Obj& r) { if (r.root) r.last = worldXf(r.root); r.moving = r.dirtyXf = false; outRest(r); }
 bool applying() { return g_applying > 0; }
+bool inCharge(UObject* o) { Obj* r = get(o); return !r || r->news || r->owner == S.me; }      // no record: made here a moment ago
 static void vel(const Obj& r, FVector& v, FVector& a) {
     if (!r.root || !isA(r.root, primClass())) return;
     { Call c(r.root, "GetPhysicsLinearVelocity"); c.run(); v = c.ret<FVector>(); } { Call c(r.root, "GetPhysicsAngularVelocityInDegrees"); c.run(); a = c.ret<FVector>(); }
@@ -532,9 +571,9 @@ void claimLocal(Obj& r, bool held) {
     bool fresh = r.owner != S.me; if (!fresh && r.held == held && S.now - r.tClaim < 5) return;
     if (r.puppet || (r.held && fresh)) { bool was = r.held; r.puppet = false; r.interp = false; r.restPending = false; if (was && fresh) { if (!held) heldTag(r.o, false); collide(r.o, true); pickable(r, true); } if (!held) simulate(r.o, true); }
     if (r.parked) { r.parked = false; if (!held) simulate(r.o, true); }
-    r.owner = S.me; r.held = held; r.tClaim = r.tFree = r.tFast = r.tMove = S.now; r.moving = true; touch(r); if (talking()) outOwn(r);
+    r.owner = S.me; r.held = held; r.tClaim = r.tFree = r.tFast = r.tMove = S.now; r.moving = true; touch(r); if (talking() && !r.news) outOwn(r);
 }
-void releaseLocal(Obj& r) { r.held = false; r.owner = S.me; r.moving = true; r.tMove = r.tClaim = r.tFree = r.tFast = S.now; touch(r); if (talking()) outOwn(r); }
+void releaseLocal(Obj& r) { r.held = false; r.owner = S.me; r.moving = true; r.tMove = r.tClaim = r.tFree = r.tFast = S.now; touch(r); if (talking() && !r.news) outOwn(r); }
 void giveHeld(u8 id, const std::vector<FGuid>& ids) {
     Peer* p = peer(id); if (!p) return; scanNowAll(); flush();
     for (auto& g : ids) if (Obj* r = get(g)) { r->owner = id; r->restFlags = X_Sim; setPuppet(*r, true); remoteHeld(*r, true); if (S.peers.size() > 1) outOwn(*r, id); }
@@ -571,8 +610,9 @@ static void hTable(Peer&, Reader& r) {
         u64 m[P_COUNT]; fingerprint(*o, m); if (whole(m) != h && o->hostHash != h) { want.pod(g); nw++; if (why.size() < 400) why += " " + o->ci->name; } else o->hostHash = h;
         if (!(fl & X_Held) && fastened(*o)) continue;
         if (fl & (X_Held | X_Moving)) { o->owner = owner; o->restFlags = fl & (X_Sim | X_Frozen); if (!o->puppet) { setPuppet(*o, true); teleport(*o, p, q); o->tMove = S.now; } remoteHeld(*o, (fl & X_Held) != 0); continue; }
-        if (o->puppet && !first) continue;
-        o->owner = 0; if (!o->root) continue; o->last = worldXf(o->root); bool off = differs(p, q, o->last, 0.5); if (off) { teleport(*o, p, q); moved++; } if (off || first) settle(*o, fl); o->auth = o->last;
+        const bool ghost = o->held; if (o->puppet && !ghost && !first) continue;      // ghost: the host says that nobody holds it
+        o->owner = 0; if (!o->root) continue; o->last = worldXf(o->root); bool off = first ? differs(p, q, o->last, 0.5) : differs(p, q, o->last, 1.2, 0.9998);      // later on no stricter than motion(), or it would shake every heap each time
+        if (off) { teleport(*o, p, q); moved++; } if (off || first || ghost) settle(*o, fl); o->auth = o->last; o->auth.pos = p; o->auth.rot = q;
     }
     if (r.bad) return;
     std::vector<FGuid> extra; for (auto* o : g_all) if (!have.count(o->g) && o->owner == 0 && (first || S.now - o->born > 2) && !(o->ci->flags & CF_LocalOnly)) extra.push_back(o->g); for (auto& g : extra) despawn(g, true);
@@ -585,7 +625,7 @@ void onPeerLive(Peer& p) { g_lastSeq.erase(p.id); for (auto* r : g_all) if (r->r
 void onLive() { g_ready = false; scanList(); }                                  // know our own objects before the host's table arrives
 static UObject* layDown(const FGuid& g, FVector at, int i) { at.x += (i % 5) * 12 - 24; at.y += (i / 5 % 5) * 12 - 24; at.z += 20 + i / 25 * 12; return spawnFromBank(g, at, FQuat{}); }
 void onPeerGone(const Peer& p) {                                                // everything the player controlled goes back to the world
-    for (auto* r : g_all) if (r->owner == p.id && valid(*r)) { r->owner = 0; settle(*r, r->restFlags | X_Sim); wake(*r); r->moving = true; r->tMove = S.now; outOwn(*r); }
+    for (auto* r : g_all) if (r->owner == p.id && valid(*r)) takeBack(*r, r->restFlags | X_Sim);
     std::vector<FGuid> v; for (auto& k : g_limbo) if (k.second == p.id) v.push_back(k.first);
     FVector at; int i = 0; bool known = players::lastPosition(p.id, at);
     for (auto& g : v) { g_limbo.erase(g); if (known && players::inInventory(p.id, g) && !get(g)) layDown(g, at, i++); }
@@ -628,9 +668,9 @@ static void scanList() {
     // whatever things came out of or went into changes in the same batch
     for (auto* c : g_all) { auto* in = innerOf(c->o); if (in && (in->num != i32(c->inner.size()))) { c->tSent = -1; scanNow(*c); } }
     for (auto* r : fresh) {
-        if (r->ci->flags & CF_LocalOnly) continue; r->moving = true; r->tMove = S.now; touch(*r);
-        if (S.client()) { r->owner = S.me; r->tClaim = S.now; r->held = mine(r->o); }
-        outSpawn(*r);
+        if (r->ci->flags & CF_LocalOnly) continue; r->moving = true; r->tMove = r->tMade = S.now; touch(*r);
+        if (S.client()) { r->owner = S.me; r->tClaim = r->tFree = r->tFast = S.now; r->held = mine(r->o); }      // the first moments of its fall are ours
+        refreshBase(*r); outSpawn(*r);
     }
     for (auto& g : gone) outGone(g.first, g.second);
 }
@@ -657,7 +697,23 @@ static bool byOurBody(const Obj& r) {
     if (S.now - g_walk > 0.3 || (r.stubborn && S.now - r.tFix < 3) || dist2(r.last.pos, g_body) > 400.0 * 400.0) return false; FVector lo, hi; bounds(r.o, lo, hi); constexpr double R = 20 + 45, H = 100;      // the capsule and some room: a kicked thing is already on its way
     return g_body.x > lo.x - R && g_body.x < hi.x + R && g_body.y > lo.y - R && g_body.y < hi.y + R && g_body.z > lo.z - H && g_body.z < hi.z + H;
 }
+// What a client holds or pushes moves only what it touches. A heap it merely stands beside always settles a little differently here than on the host:
+// if that made it ours, the heap would go to and fro between two PCs for as long as something is in our hands.
+static bool touched(const Obj& r) {
+    struct Box { FVector lo, hi; }; static std::vector<Box> hands; static double at = -1;
+    if (at != S.now) {
+        at = S.now; hands.clear();
+        for (auto* q : g_all) if (q->owner == S.me && valid(*q) && (q->held || (q->ci->flags & CF_Push && q->moving && S.now - q->tFree < 0.1))) {
+            Box b; bounds(q->o, b.lo, b.hi); FVector v{}, a{}; vel(*q, v, a); const double m = 20 + 0.1 * std::min(1000.0, std::max(std::sqrt(dist2(v, {})), q->speed));
+            b.lo = {b.lo.x - m, b.lo.y - m, b.lo.z - m}; b.hi = {b.hi.x + m, b.hi.y + m, b.hi.z + m}; hands.push_back(b);
+        }
+    }
+    if (hands.empty()) return false; FVector lo, hi; bounds(r.o, lo, hi);
+    for (auto& b : hands) if (lo.x < b.hi.x && hi.x > b.lo.x && lo.y < b.hi.y && hi.y > b.lo.y && lo.z < b.hi.z && hi.z > b.lo.z) return true;
+    return false;
+}
 static void motion() {
+    static double hitch = -100; if (S.dt > 1) hitch = S.now; int lost = 0;       // after a long pause the news of the others are only just coming in
     findBeds(); static double tSend = 0, every = 0.033; static u32 count = 0; bool sendNow = S.now - tSend >= every, talk = talking(), myStuff = false; Writer w; u32 n = 0; std::vector<Obj*> rest; stats.moving = stats.puppets = stats.held = 0; g_inHands.clear(); g_carts.clear();
     if (S.client()) for (auto* r : g_all) if (r->owner == S.me && (r->held || r->moving)) { myStuff = true; break; }
     auto put = [&] { if (!n) return; Writer m; m.pod(++g_moveSeq); m.pod(u16(n)); m.raw(w.b.data(), w.b.size()); broadcast(M_Move, m, false); stats.sentMove += int(n); count += n; w = Writer{}; n = 0; };
@@ -670,16 +726,19 @@ static void motion() {
             if (r.interp) {
                 double t = r.t1 > r.t0 ? std::clamp((S.now + std::min(S.dt, 0.1) - r.t0) / (r.t1 - r.t0), 0.0, 1.0) : 1;      // where it is at the end of this frame. With S.now alone it would never move when every frame brings a new position
                 place(r.o, {r.p0.x + (r.p1.x - r.p0.x) * t, r.p0.y + (r.p1.y - r.p0.y) * t, r.p0.z + (r.p1.z - r.p0.z) * t}, nlerp(r.q0, r.q1, t)); r.last = worldXf(r.root); if (t >= 1) r.interp = false;
-            } else if (!r.restPending && !r.held && S.now - r.tMove > 4) { r.restPending = true; r.tRest = S.now; if (S.host()) r.owner = 0; }     // lost track: treat as resting
+            } else if (const double quiet = S.now - std::max(r.tMove, hitch); !r.restPending && quiet > (r.held ? 10 : 4)) {      // lost track. Who holds something says so four times a second
+                if (S.host()) { takeBack(r, r.restFlags); lost++; continue; } if (!r.held) { r.restPending = true; r.tRest = S.now; }
+            }
             if (r.restPending && !r.interp && S.now >= r.tRest) { r.restPending = false; settle(r, r.restFlags); }
             continue;
         }
+        if (r.held && r.owner == S.me && S.now - r.tClaim > 6 && !mine(r.o)) releaseLocal(r);       // it left our hands and nobody noticed
         const FTransform x = worldXf(r.root); bool mv = differs(x.pos, x.rot, r.last, 0.02);
         if (S.client() && r.owner != S.me) {                                      // resting here; the host simulates it
             if (!talk) { r.last = x; continue; }
             if (!mv && !r.moving) continue;
             r.last = x; if (!differs(x.pos, x.rot, r.auth, 1.0, 0.9999)) { r.moving = false; continue; }
-            double cause = 0; if (myStuff) for (auto* q : g_all) if (q->owner == S.me && (q->held || q->moving) && dist2(q->last.pos, x.pos) < 250.0 * 250.0) cause = std::max(cause, q->held ? S.now : q->tFree); if (S.now - cause > 0.2 && byOurBody(r)) cause = S.now;
+            double cause = 0; if (myStuff) for (auto* q : g_all) if (q->owner == S.me && !q->held && q->moving && !(q->ci->flags & CF_Push && S.now - q->tFree < 0.1) && dist2(q->last.pos, x.pos) < 250.0 * 250.0) cause = std::max(cause, q->tFree); if (S.now - cause > 0.2 && (byOurBody(r) || (myStuff && touched(r)))) cause = S.now;
             if (S.now - cause < FREE_TIME) { claimLocal(r, false); r.tFree = cause; continue; }     // we bumped into it: ours as long as what hit it
             r.moving = true; if (S.now - r.tFix < 0.5) continue;
             r.stubborn = S.now - r.tFix < 3 ? u8(r.stubborn + 1) : u8(0); r.tFix = S.now; r.moving = false;
@@ -694,6 +753,7 @@ static void motion() {
         }
         if (mv && !r.held) { if (differs(x.pos, x.rot, r.anchor, 0.5, 0.9999)) { r.anchor = x; r.tAnchor = S.now; } else if (S.now - r.tAnchor > 1.5) mv = false; }      // piles tremble for ever: that is not moving
         if (mv && !r.held && S.host()) { if (dist2(x.pos, r.home) > 3.0 * 3.0) { r.home = x.pos; r.tHome = S.now; } else if (S.now - r.tHome > 6) { r.tHome = S.now; sleep(r); } }      // it shakes on the spot: let it rest
+        if (r.held && S.client()) r.speed = std::max(r.speed * 0.9, std::sqrt(dist2(x.pos, r.last.pos)) / std::max(S.dt, 0.004));      // what is in the hands has no velocity of its own
         if (mv) { r.last = x; r.tMove = S.now; r.moving = r.dirtyXf = true; }
         else if (r.moving && !r.held && S.now - r.tMove > 0.3) { r.moving = r.dirtyXf = false; rest.push_back(&r); }
         if (r.moving) stats.moving++;
@@ -704,6 +764,7 @@ static void motion() {
     }
     if (sendNow) { tSend = S.now; put(); every = std::clamp(count / 3000.0, 0.033, 0.25); count = 0; }      // at most about 3000 positions a second = 110 KB
     if (talk) for (auto* r : rest) { outRest(*r); if (S.client()) r->owner = 0; }
+    if (lost) logf("no news about %d things any more: they are ours again", lost);
 }
 // A running washer or dryer changes everything inside it many times a second. The others need the new state only when something is taken out, so a
 // thing is sent when it has stopped changing, or every ten seconds, and never too much at once. hSpawn sorts out what is taken out before that.
@@ -726,13 +787,35 @@ static void bankScan() {                                                        
         if (g_changing.emplace(g, Change{h, S.now, S.now}).second) g_queue.push_back(g);
     }
 }
+// While a washer runs, the game draws what is inside anew all the time, but only on the PC that washes. The others do it when the new states have arrived.
+static bool holds(const TArr<FGuid>& in, const std::unordered_set<FGuid, GuidHash>& ids, int& looked, int depth = 0) {
+    for (i32 i = 0; i < in.num; i++) { looked++; if (ids.count(in.data[i])) return true; if (depth < 3) if (auto* q = storedInner(in.data[i])) if (q->num && holds(*q, ids, looked, depth + 1)) return true; }
+    return false;
+}
+static void redraw() {
+    static std::vector<FGuid> todo; static std::unordered_set<FGuid, GuidHash> ids;
+    if (todo.empty() && !g_washed.empty()) { ids.swap(g_washed); g_washed.clear(); for (auto* r : g_all) if (!r->inner.empty()) todo.push_back(r->g); }
+    for (int looked = 0; looked < 2000 && !todo.empty(); todo.pop_back()) {
+        Obj* r = get(todo.back()); if (!r || !valid(*r) || !COMP(r->o, "ContainerComponent")) continue;
+        if (auto* in = innerOf(r->o)) if (holds(*in, ids, looked)) { auto& p = g_redraw.emplace(r->g, Picture{S.now, 0}).first->second; p.last = S.now; }
+    }
+    for (auto it = g_redraw.begin(); it != g_redraw.end();) {
+        if (S.now - it->second.last < 1 && S.now - it->second.first < 10) { ++it; continue; }
+        if (Obj* r = get(it->first)) if (valid(*r)) if (UObject* c = COMP(r->o, "ContainerComponent")) { Call k(c, "OnInnerStatesProcessed"); k.set("Component", COMP(r->o, "CompositionComponent")); k.run(); }
+        it = g_redraw.erase(it);
+    }
+}
 static void scanNowAll() { scanList(); for (auto* r : g_all) if (S.now - r->tTouch < 3.0 || r->held) scanNow(*r); }
 void tick() {
-    if (!G.ok()) return; double t = now_ms(); scanList(); motion();
-    if (talking()) {
+    if (!G.ok()) return; double t = now_ms(); scanList();
+    if (talking()) {                                                            // first what there is, then where it is and who has it: whoever does not know a thing yet ignores news about it
         for (size_t i = 0; i < g_all.size(); i++) if (S.now - g_all[i]->tTouch < 3.0 || g_all[i]->held) scanNow(*g_all[i]);
         size_t n = g_all.size(), step = std::min(n, std::max<size_t>(40, n / 6)); for (size_t i = 0; i < step; i++) { if (g_cursor >= g_all.size()) g_cursor = 0; scanNow(*g_all[g_cursor++]); }
-        bankScan(); flush(); if (S.host()) sendCorrections();
+        bankScan(); redraw(); flush();
+    }
+    motion();
+    if (talking()) {
+        if (S.host()) sendCorrections();
         static double tTable = 0; if (S.host() && S.now - tTable > 20) { tTable = S.now; sendTable(nullptr); }
     }
     stats.objects = int(g_all.size()); stats.msTick = stats.msTick * 0.95 + (now_ms() - t) * 0.05;
