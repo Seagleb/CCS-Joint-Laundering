@@ -18,7 +18,7 @@
 ## Install
 
 1. Close the game.
-2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip. It is under **Assets** and is called `JointLaundering-1.2.1.zip`.
+2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip: `JointLaundering-1.2.1.zip` under **Assets**, not *Source code*.
 3. Extract the whole zip into any folder.
 4. Run `Install.bat`. It finds the game and copies the mod there. If Windows warns about the file, choose *More info*, then *Run anyway*.
 5. Start the game through Steam as always. The main menu and the pause menu now have a **CO-OP** button.
