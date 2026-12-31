@@ -1,10 +1,10 @@
 # Preview in the real game
 
 ```
-python -I H:\CashCleanerCoopDev\tools\figure.py F:\Projects\Claude\files\cash-cleaner-coop\art\crew F:\Projects\Claude\files\cash-cleaner-coop\art\crew\ingame [names of pictures]
+python -I figure.py art/crew art/crew/ingame [names of pictures]
 ```
 
-It converts your `crew.glb`, the four textures and `palette.json`, loads them into one running test copy of the game and writes `game_<name>.png` (1600 x 900) and, with more than one picture, `game_sheet.jpg`. It also prints every part with its triangles, which parts bend, and notes about what will not work. Run it in the foreground and wait. Only one run at a time, a second one waits by itself. If it reports an error, read the message: most are about the files (missing part, scale left on an object, no `Follow`). If the copy itself does not answer, say so and go on with your own renders; do not start or stop anything by hand.
+The tool belongs to the test setup and is not in this repository. It converts your `crew.glb`, the four textures and `palette.json`, loads them into one running test copy of the game and writes `game_<name>.png` (1600 x 900) and, with more than one picture, `game_sheet.jpg`. It also prints every part with its triangles, which parts bend, and notes about what will not work. Run it in the foreground and wait. Only one run at a time, a second one waits by itself. If it reports an error, read the message: most are about the files (missing part, scale left on an object, no `Follow`). If the copy itself does not answer, say so and go on with your own renders; do not start or stop anything by hand.
 
 | Name | Shows |
 |---|---|

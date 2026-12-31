@@ -1,6 +1,6 @@
 # Sixth assignment: the last ten per cent
 
-Round 35 is a real hoodie, and it looks as if the game's own artists had made it: hood, lining, crossed throat, cords, ribbing, paint, the sprayed washing machine, the face. The owner has seen the pictures. Keep all of that.
+Round 35 is a real hoodie, and it looks as if the game's own artists had made it: hood, lining, crossed throat, cords, ribbing, paint, the sprayed washing machine, the face. Keep all of that.
 
 Fixed in the mod since then, nothing for you to do: the line at the elbow and the small openings at the armpits in the squat were my faults. The heels stay almost on the floor in a squat, and hanging arms are 1.5 degrees further out.
 

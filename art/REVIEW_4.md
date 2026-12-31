@@ -1,10 +1,6 @@
 # Fifth assignment: a real hoodie, and somebody who sprays
 
-Your figure is in the mod and has been played with. The owner likes that it exists and wants two things changed. Word for word:
-
-> Can you have astra touch up the models more? Something about the shortsleeve hoody is odd
-
-> Instead of a hat, make the hood have an actual hoody, a bit more like a graphiti artist
+Your figure is in the mod and has been played with. Two things have to change: the short-sleeved hoodie looks odd, and instead of a cap it should have a real hood, a bit more like a graffiti artist.
 
 So this round is a new outfit, not a touch-up. Your colours, the way you bake cloth, the washing machine with the banknote, goggles and mask, the palette: all that works and is yours to reuse. The cut of the clothes is new.
 
@@ -25,7 +21,7 @@ The game's own sleeves are gone, only its blue gloves are left.
 4. **Legs and shoes.** Baggy work or cargo trousers in one part each, which fall in folds onto chunky high-top sneakers with thick light soles. No knee pads, no belt over the hoodie. Quiet and dark enough that the colour stays above.
 5. **Stance.** Seen from the side it should be a relaxed person: a slight forward hang of the hood, cloth with weight, no wasp waist, no armour.
 
-These are pictures in my head, not orders. If something else looks better in the game, do that and write down why. The two sentences of the owner are the only thing that counts.
+These are pictures in my head, not orders. If something else looks better in the game, do that and write down why. The two wishes at the top are the only thing that counts.
 
 ## Way of working
 - Start with a quick complete version with all new parts, and look at it in the game before you spend time on details: does the cut sit right, does every seam stay closed in `elbows backs nod bow squat run`? Judge the silhouette first, in one flat colour if that helps.

@@ -211,7 +211,7 @@ void stop() { g_held.clear(); g_lastDue.clear(); while (!g_c.empty()) close(g_c.
 std::string describe(uint32_t id) { auto it = g_c.find(id); return it == g_c.end() ? "?" : it->second.who; }
 uint64_t steamIdOf(uint32_t id) { auto it = g_c.find(id); return it == g_c.end() ? 0 : it->second.sid; }
 uint64_t mySteamId() { return steamReady() ? S.steamId(S.user) : 0; }
-// Copies of the game made for testing run under the developer's own Steam account: nothing may become visible to friends from there.
+// Test copies of the game: nothing may become visible to friends from there.
 static bool testCopy() { return GetModuleHandleW(L"nostats.dll") != nullptr; }
 std::string myName() { if (const char* t = testCopy() ? std::getenv("CCS_NAME") : nullptr) return t; const char* n = steamReady() ? S.persona(S.fr) : nullptr; return n && *n ? n : "Player"; }
 std::string friendName(uint64_t id) { const char* n = steamReady() && id ? S.friendPersona(S.fr, id) : nullptr; return n && *n && strcmp(n, "[unknown]") ? n : "Player"; }

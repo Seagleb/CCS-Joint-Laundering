@@ -3,7 +3,7 @@
 ## What this is
 *Joint Laundering* is a co-op mod for the PC game *Cash Cleaner Simulator* (Unreal Engine 5.4, first person, you launder money in a hidden workshop inside an old gasholder). The game has no person model at all, only the player's own gloved arms. The mod shows the other players with your figure.
 
-The owner's wishes, word for word: "Have an astra sub agent keep making the model fit the cash cleaning sim look", and since the fifth assignment: "Can you have astra touch up the models more? Something about the shortsleeve hoody is odd" and "Instead of a hat, make the hood have an actual hoody, a bit more like a graphiti artist". You are that artist: design it, model it, texture it, compare it with the game, improve it, repeat. The goal is a figure that looks as if the game's own artists had made it.
+Wished for: a figure that fits the look of the game, in a real hoodie with the hood up (no cap, no short sleeves), a bit like a graffiti artist. You are that artist: design it, model it, texture it, compare it with the game, improve it, repeat. The goal is a figure that looks as if the game's own artists had made it.
 
 ## The game's look (pictures in `ref/game_*.png`)
 - Stylised but believable: real proportions, chunky simplified shapes, soft generous bevels, thick edges, no fiddly thin parts.
@@ -61,7 +61,7 @@ Room for the arms and for what they carry: the sides stay within y ±19 between 
 - `crew.glb`: glTF binary with all parts, normals, tangents, both UV maps and the textures (untinted). Exported by Blender's own exporter.
 
 ## Tools
-- Blender 5.1: `"E:\Programs\Blender\blender.exe" -b --factory-startup -P your_script.py`. Python 3.15 with numpy, scipy, Pillow and trimesh for everything outside Blender. GPU: RTX 3080 Ti, shared with the running game: keep renders modest (Eevee, 1600 px), no long Cycles jobs.
+- Blender 5.1 from the command line (`-b --factory-startup -P your_script.py`), Python 3.15 with numpy, scipy, Pillow and trimesh for everything outside Blender. Keep renders modest (Eevee, 1600 px), no long Cycles jobs.
 - Everything must be reproducible by scripts: high-poly or sculpt-like detail by script (subdivision, bevels, noise, cloth folds by displacement or a short cloth simulation), bake to the low-poly mesh, export.
 - **Preview in the real game:** [IN_GAME.md](IN_GAME.md). Use it in every round. It loads your `crew.glb` into one test copy of the game and gives you pictures.
 
@@ -73,9 +73,9 @@ Room for the arms and for what they carry: the sides stay within y ±19 between 
 Typical faults to look for: toy-like balls instead of clothing, everything the same roughness, empty flat areas, noise, visible seams of the atlas, sausage arms and legs, no weight in the stance, tiny head or huge head, dead eyes, details that turn to mush at 5 m, colours that look grey in the dark room or glow in the light hall.
 
 ## Rules
-- Write only below `F:\Projects\Claude\files\cash-cleaner-coop\art\crew\` (scratch files in `art\crew\tmp\`). Everything else is read only, also `H:\CashCleanerCoopDev`, apart from running the preview tool there.
+- Write only below `art/crew/` (scratch files in `art/crew/tmp/`). Everything else is read only.
 - Everything is made by you: no downloads, no models, textures, fonts or pictures from the internet, nothing taken from the game's files. The pictures in `ref/` and `review/` are for looking only and never become part of a texture.
-- Never start, change or read the owner's own game installation or its save files. Only the preview tool talks to the game, with one test copy. Do not stop or start copies by other means.
+- Never touch an installed game or its save files. Only the preview tool talks to the game.
 - No names of real people in files or pictures, no uploads, no git commits, no installation of software. Do the work yourself, without sub-agents.
 
 ## Hand over

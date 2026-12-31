@@ -6,7 +6,7 @@ import os, sys, glob, subprocess, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEV = r"H:\CashCleanerCoopDev"
+DEV = os.environ.get("CCS_DEV", r"H:\CashCleanerCoopDev")
 ZIG = os.environ.get("ZIG", DEV + r"\downloads\zig\unpacked\zig-x86_64-windows-0.17.1\zig.exe")
 OBJ = os.environ.get("CCS_OBJ", DEV + r"\build")
 FLAGS = ["-O2", "-target", "x86_64-windows-gnu", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-fms-extensions",

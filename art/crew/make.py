@@ -131,7 +131,7 @@ for i,(w,h,key,m,d,uv) in enumerate(patches):
 for a,name in zip(maps,['basecolor','orm','normal','tint']):Image.fromarray(a if name!='tint' else a[:,:,0]).save(stage/('crew_'+name+'.png'),compress_level=2)
 print('px/cm',scale,'triangles',sum(len(face)-2 for p in parts.values() for face in p[2]))
 pickle.dump((parts,parts_follow),open(stage/'model','wb'),protocol=4)
-subprocess.run([r'E:\Programs\Blender\blender.exe','-b','--factory-startup','--python-exit-code','1','-P',os.path.abspath('export.py')],cwd=stage,check=True,
+subprocess.run([os.environ.get('BLENDER',r'E:\Programs\Blender\blender.exe'),'-b','--factory-startup','--python-exit-code','1','-P',os.path.abspath('export.py')],cwd=stage,check=True,
                env=dict(os.environ,CREW_BUILD='1'))
 subprocess.run([sys.executable,os.path.abspath('verify.py')],cwd=stage,check=True)
 # Keep the previous set live through the bake, export and validation.
