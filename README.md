@@ -71,7 +71,9 @@ Every player needs their own copy of the game. Install the same version of the m
 - In somebody else's game a guest earns no achievements.
 - The endings of the story have not been tried in co-op.
 
-**New in 1.2.4** ? This update addresses disappearing bills on the UV table, empty collection boards, invisible stacks in the dryer, and label placement. The **CO-OP** panel also checks for hosts when Steam leaves a friend's game status blank. [Read the release notes](https://github.com/Seagleb/CCS-Joint-Laundering/releases/tag/v1.2.4).
+**New in 1.2.4**
+
+This update addresses disappearing bills on the UV table, empty collection boards, invisible stacks in the dryer, and label placement. The **CO-OP** panel also checks for hosts when Steam leaves a friend's game status blank. [Read the release notes](https://github.com/Seagleb/CCS-Joint-Laundering/releases/tag/v1.2.4).
 
 <details>
 <summary>If something goes wrong</summary>
