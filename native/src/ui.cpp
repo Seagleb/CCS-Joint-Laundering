@@ -15,10 +15,12 @@ enum Vis : u8 { V_Visible, V_Collapsed, V_Hidden, V_Ghost /* seen, but the mouse
 enum Act { A_None, A_Open, A_Close, A_Host, A_Stop, A_Join, A_JoinIp, A_Invite, A_SteamWindow, A_Kick, A_Anyone, A_Direct, A_Hidden };
 struct Button { Ref w; Act act; std::string arg, label; bool down = false; };
 struct Toast { Ref w; double t; };
+struct V2 { double x = 0, y = 0; };
 
 static Ref g_root, g_canvas, g_open, g_panel, g_body, g_status, g_toasts, g_lists[2], g_ip, g_pw;
 static std::vector<Button> g_buttons; static std::vector<Toast> g_toastList;
 static std::string g_sig, g_listSig[2], g_ipText = "", g_pwText = "", g_error; static bool g_shown = false, g_direct = false; static int g_menu = 0;   // g_menu: 1 main menu, 2 pause menu
+static V2 g_placed;                                                          // the screen for which the button was placed
 static double g_tMenu = 0, g_tList = 0, g_tBuild = 0; static std::vector<net::Friend> g_friends; static std::unordered_map<std::string, double> g_invited;
 
 // ---- building blocks
@@ -46,7 +48,6 @@ static UObject* add(UObject* parent, UObject* child, Pad pad = {}, u8 h = 0, u8 
     if (fill > 0 && func(s->cls, "SetSize")) { struct Size { float value; u8 rule; } z{fill, 1}; Call p(s, "SetSize"); p.set("InSize", z); p.run(); }
     return s;
 }
-struct V2 { double x, y; };
 static void anchor(UObject* slot, V2 at, V2 align, V2 pos, V2 size = {0, 0}) {  // on the canvas; without a size the widget decides
     if (!slot) return; struct { V2 a, b; } an{at, at}; { Call c(slot, "SetAnchors"); c.set("InAnchors", an); c.run(); } { Call c(slot, "SetAlignment"); c.set("InAlignment", align); c.run(); }
     { Call c(slot, "SetPosition"); c.set("InPosition", pos); c.run(); } if (size.x > 0) { Call c(slot, "SetSize"); c.set("InSize", size); c.run(); } else { Call c(slot, "SetAutoSize"); c.setBool("InbAutoSize", true); c.run(); }
@@ -174,8 +175,19 @@ static bool build() {
 }
 static void openButton() {                                                      // the game's button classes exist only while its menus are loaded
     if (g_open.ok()) return; UObject* b = gameButton(g_menu == 1 ? "/Game/Core/UI/SystemMenu/W_SystemMenuButton2.W_SystemMenuButton2_C" : "/Game/Core/UI/SystemMenu/W_SystemMenuButton2.W_SystemMenuButton2_C", "Co-op"); if (!b) return;
-    g_open = b; g_buttons.erase(std::remove_if(g_buttons.begin(), g_buttons.end(), [](const Button& k) { return k.act == A_Open; }), g_buttons.end()); g_buttons.push_back({b, A_Open, "", "CO-OP"}); UObject* s = add(g_canvas.o, b);
-    if (g_menu == 1) anchor(s, {0, 0.5}, {0, 0.5}, {600, 10}); else anchor(s, {0.5, 0.5}, {0, 0.5}, {260, -122});
+    g_open = b; g_buttons.erase(std::remove_if(g_buttons.begin(), g_buttons.end(), [](const Button& k) { return k.act == A_Open; }), g_buttons.end()); g_buttons.push_back({b, A_Open, "", "CO-OP"}); add(g_canvas.o, b); g_placed = {};
+}
+// The screen in the units that widgets are measured in. The game chooses its scale so that there are at least 1280 x 800 of them: 1920 x 1080 and all larger screens of that shape have 1920 x 1080, 1280 x 720 has 1422 x 800.
+static V2 screenUnits() {
+    static UObject* lib = find("/Script/UMG.Default__WidgetLayoutLibrary"); if (!lib || !G.world) return {}; Call s(lib, "GetViewportSize"), k(lib, "GetViewportScale"); s.set("WorldContextObject", G.world); s.run(); k.set("WorldContextObject", G.world); k.run();
+    if (!s.fn || !k.fn || !(k.ret<float>() > 0)) return {}; const V2 v = s.ret<V2>(); return {v.x / k.ret<float>(), v.y / k.ret<float>()};
+}
+// Next to the game's own buttons, which keep their distance to the middle (pause menu) or to the left edge (main menu) on every screen. The button shows 450 x 110 units around a point 11 above its middle.
+static void placeOpen() {
+    V2 z = screenUnits(); if (!(z.x > 0)) z = {1920, 1080}; if (z.x == g_placed.x && z.y == g_placed.y) return; g_placed = z; UObject* s = ref<UObject*>(g_open.o, "Slot"); double k = 1;
+    if (g_menu == 1) anchor(s, {0, 0.5}, {0.5, 0.5}, {795, z.x < 1480 ? std::max(10.0, 506 - z.y / 2) : 10.0});      // right of PLAY, which ends at 548. On narrow screens the picture with the DLCs comes into the way, so below that (it ends at 422)
+    else { k = std::clamp((z.x / 2 - 266) / 450, 0.5, 1.0); anchor(s, {0.5, 0.5}, {0.5, 0.5}, {252 + 225 * k, -113 + 11 * k}); }     // right of SETTINGS, which ends 222 from the middle, and smaller where there is no room
+    Call c(g_open.o, "SetRenderScale"); c.set("Scale", V2{k, k}); c.run();
 }
 
 // ---- which menu of the game is open
@@ -239,7 +251,7 @@ void tick() {
     if (S.now - g_tMenu > 0.2) {
         g_tMenu = S.now; int m = findMenu(); if (m != g_menu) { g_menu = m; if (!m) openPanel(false); }
         static bool told = false; if (!S.client() || S.phase == Phase::Live) told = false; else if (!told && g_menu == 1) { told = true; openPanel(true); }       // joining by invitation: show how far it is
-        if (g_menu) { openButton(); show(g_open.o, g_shown ? V_Collapsed : V_SelfGhost); } else if (g_open.ok()) show(g_open.o, V_Collapsed);
+        if (g_menu) { openButton(); if (g_open.ok()) placeOpen(); show(g_open.o, g_shown ? V_Collapsed : V_SelfGhost); } else if (g_open.ok()) show(g_open.o, V_Collapsed);
         if (g_shown) { fillBody(); if (g_lists[0].ok()) fillPlayers(); if (g_lists[1].ok()) fillFriends(); static std::string last; std::string st = S.role == Role::None ? (S.status.empty() ? "" : S.status) : S.status; if (st != last || g_sig.empty()) { last = st; setText(g_status.o, st); } }
     }
     if (g_menu) pollClicks(); pumpToasts();

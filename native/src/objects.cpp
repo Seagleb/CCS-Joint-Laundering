@@ -282,9 +282,9 @@ static void outState(Obj& r, u32 mask, const u64* now, bool forceFull = false) {
     O.nState++; r.tSent = S.now; memcpy(r.part, now, sizeof r.part); stats.sentState++;
 }
 static bool talking() { return S.client() ? g_ready : S.anyLive(); }
-bool scanNow(Obj& r) {
+bool scanNow(Obj& r, u32 also) {
     if (r.news || !valid(r) || (r.ci->flags & (CF_LocalOnly | CF_NoState))) return false;
-    u64 p[P_COUNT]; fingerprint(r, p); u32 mask = 0; for (int i = 0; i < P_COUNT; i++) if (p[i] != r.part[i]) mask |= 1u << i;
+    u64 p[P_COUNT]; fingerprint(r, p); u32 mask = also; for (int i = 0; i < P_COUNT; i++) if (p[i] != r.part[i]) mask |= 1u << i;
     if (!mask) return false;
     if (S.client() && S.now < r.quiet) {                                        // after-effects of something the host sent; contents are always real changes
         for (int i = 0; i < P_COUNT; i++) if (i != P_Inner) r.part[i] = p[i];

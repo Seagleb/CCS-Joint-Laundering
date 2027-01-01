@@ -77,6 +77,7 @@ API coop_debug(lua_State* s) {                                                 /
     else if (w == "obj") r = objects::debug(reinterpret_cast<UObject*>(l.integer()));
     else if (w == "ui") { std::string c = l.str(); r = ui::debug(c, l.str()); }
     else if (w == "marks") r = marks::debug();
+    else if (w == "hooks") r = hookList();
     else if (w == "bank") r = objects::debugBank();
     else if (w == "state") { std::string h = l.str(); unsigned a[4] = {}; sscanf(h.c_str(), "%8x%8x%8x%8x", a, a + 1, a + 2, a + 3); FGuid g; g.a = a[0]; g.b = a[1]; g.c = a[2]; g.d = a[3]; r = objects::debugState(g); }
     else if (w == "net") r = traffic(l.isBool() && l.boolean());

@@ -197,7 +197,8 @@ void init() {
     gates(g_base, int(std::size(g_base))); for (auto* p : g_parts) if (p->init) p->init();
 }
 static void clear() { for (auto& r : g_sub) r = {}; g_moneyKnown = g_tKnown = false; g_tStart = 0; g_stats.clear(); g_tSentAt = -10; g_ratePrevT = 0; for (auto& m : g_mirror) m.hash = 0; applying = actor = 0; }
-void reset() { clear(); g_mine.clear(); for (auto& e : g_gates) e.in = false; g_installed = false; for (auto* p : g_parts) if (p->reset) p->reset(); }
+// The map has changed. Most functions are still there, and so are our hooks: without taking them off, somebody who was a guest and hosts next keeps the guest's, and passes on no notifications. Hooks of functions that are gone were forgotten before this (pruneHooks).
+void reset() { uninstall(); clear(); for (auto* p : g_parts) if (p->reset) p->reset(); }
 void shutdown() { for (auto* p : g_parts) if (p->shutdown) p->shutdown(); uninstall(); clear(); }
 static void begin() { clear(); if (UObject* s = sub(SPlayerState)) eachStat(s, [&](u8*, const std::string& k, Stat& v) { g_stats[k] = v; }); for (auto* p : g_parts) if (p->start) p->start(); }
 void onHost() { begin(); }

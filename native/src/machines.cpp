@@ -14,7 +14,7 @@ static const Row T[] = {
     {"BP_ConveyorComputer BP_Basketball BP_ModifierVolume BP_FurnaceDryerVolume BP_BalloonManager BP_MortarBase BP_UnlockComputer BP_ObjectiveScreen BP_BigLog", "HHH", "", "", "", ""},
     {"BP_PneumaticMail", "HHH", "UpdateTravelingCapsule=L", "Run", "Launch", ""},
     {"BP_MoneyPig", "HHH", "", "", "VisulizeGoalAchived", "UpdateCounters"},
-    {"BP_StorageSwitcher BP_BaseSwitcher BP_Speaker BP_SpeakerSnowman BP_RotatingStand BP_CashLamp", "MMM", "", "", "", ""},
+    {"BP_StorageSwitcher BP_BaseSwitcher BP_Speaker BP_OldSpeaker BP_SpeakerSnowman BP_RotatingStand BP_CashLamp", "MMM", "", "", "", ""},
     {"BP_FoldingRack", "HHL", "", "", "SetFolded", ""},
     {"BP_Lift", "MHL", "", "LiftObjects", "", ""},
     {"BP_Lever BP_FurnaceHeatingVolume", "LLL", "", "", "", ""},
@@ -101,7 +101,10 @@ static void showMail(UObject* o) {                                             /
     if (alive(cap)) { Call c(cap, "K2_DestroyActor"); c.run(); } cap = nullptr;
     FProperty* t = prop(o->cls, "CapsuleUpdateTimerId"); if (t && t->at<u64>(o)) { Call c(G.time, "StopTimer"); c.set("ID", t->at<u64>(o)); c.run(); t->at<u64>(o) = 0; }
 }
+// Boomboxes: the music plays as long as bIsPlaying is set, but only bAutoPlay is part of the state. Alone they are always the same. Pressing the button turns both round, so two PCs that disagree once would do so for good.
+static void showMusic(UObject* o) { if (prop(o->cls, "bAutoPlay") && prop(o->cls, "bIsPlaying") && getBool(o, "bIsPlaying") != getBool(o, "bAutoPlay")) { Call c(o, "PlayMusic"); c.run(); } }
 void afterState(Obj& r, u32 mask) {
+    if (mask >> P_Props & 1) { showMusic(r.o); if (!alive(r.o)) return; }
     if (S.client() && (mask >> P_Props & 1)) { if (r.ci->name == "BP_Conveyor_C") showConveyor(r.o); else if (r.ci->name == "BP_PneumaticMail_C") showMail(r.o); if (!alive(r.o)) return; }
     if (mask >> P_Closed & 1) {                                                // lids: the game only moves them when its own player opens them
         Call c(r.o, "HandleInteraction"); if (!c.fn) return; if (prop(c.fn, "bPlaySound")) c.setBool("bPlaySound", true); if (prop(c.fn, "AnimationSpeed")) c.set("AnimationSpeed", 1.0); c.run();

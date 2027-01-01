@@ -12,13 +12,13 @@
 </p>
 
 <p align="center">
-  Version 1.2.1 · made for game version 1.7.5.1419 on Steam · 18 MB
+  Version 1.2.2 · made for game version 1.7.5.1419 on Steam · 18 MB
 </p>
 
 ## Install
 
 1. Close the game.
-2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip: `JointLaundering-1.2.1.zip` under **Assets**, not *Source code*.
+2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip: `JointLaundering-1.2.2.zip` under **Assets**, not *Source code*.
 3. Extract the whole zip into any folder.
 4. Run `Install.bat`. It finds the game and copies the mod there. If Windows warns about the file, choose *More info*, then *Run anyway*.
 5. Start the game through Steam as always. The main menu and the pause menu now have a **CO-OP** button.
@@ -67,11 +67,11 @@ Every player needs their own copy of the game and the same version of the mod. T
 ## Good to know
 
 - This is an early version. Keep a copy of any save that matters to you. The saves are in `%LOCALAPPDATA%\CashCleanerSimulator\Saved\SaveGames`.
-- The mod takes up to 8 players, but so far it has only been played by two at a time.
+- The mod takes up to 8 players, but so far it has been played by three at most.
 - In somebody else's game a guest earns no achievements.
 - The endings of the story have not been tried in co-op.
 
-**New in 1.2.1:** tables no longer sink into the floor and money counters no longer shake when a guest uses them. What changed before that is on the [releases page](https://github.com/Seagleb/CCS-Joint-Laundering/releases).
+**New in 1.2.2:** guests can start and stop the music on every boombox, and the **CO-OP** button no longer covers part of the menu. Everything else that changed is on the [releases page](https://github.com/Seagleb/CCS-Joint-Laundering/releases).
 
 <details>
 <summary>If something goes wrong</summary>
@@ -82,6 +82,12 @@ Every player needs their own copy of the game and the same version of the mod. T
 - **Something looks different on two screens:** the guest leaves and joins again. The host's world is the one that counts.
 
 </details>
+
+## Found a bug?
+
+[Open an issue](https://github.com/Seagleb/CCS-Joint-Laundering/issues) and say what you were doing when it happened, whether you were the host or a guest, and which version of the mod you have.
+
+The mod's log helps a lot. It is in the game's folder, in `CashCleanerSimulator\Binaries\Win64\ue4ss\Mods\CashCleanerCoop\coop.log`. Copy it before you start the game again, because every start begins a new one. It contains Steam names and the host's Steam ID, and everybody can read an issue, so take those out first if you don't want to share them.
 
 ---
 

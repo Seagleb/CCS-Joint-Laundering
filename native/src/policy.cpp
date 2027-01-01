@@ -36,7 +36,8 @@ static std::vector<Deep> g_deep;
 static bool isDeep(UFunction* f) { for (auto& d : g_deep) if (d.f == f) return true; return false; }
 void deep(UFunction* f) { if (f && !(f->funcFlags & FUNC_Native)) { f->funcFlags |= FUNC_Native; g_deep.push_back({f, f->index, ensureSerial(f)}); } }
 void hookDeep(UFunction* f, HookFn pre, HookFn post) { if (f && hook(f, pre, post)) deep(f); }
-static void undeep() { for (auto& d : g_deep) if (alive(d.f, d.idx) && serialOf(d.f) == d.serial) d.f->funcFlags &= ~u32(FUNC_Native); g_deep.clear(); }
+// The mark and the hook come off together, the mark first. A marked function without a hook would run its caller's code in the wrong frame, and a hook that stays without the mark misses calls of Blueprint code, also in the next session.
+static void undeep() { for (auto& d : g_deep) if (alive(d.f, d.idx) && serialOf(d.f) == d.serial) { d.f->funcFlags &= ~u32(FUNC_Native); hook(d.f, nullptr, nullptr); } g_deep.clear(); }
 
 // ---- messages: [how][object][function][number of objects among the parameters][parameters]
 template <class F> static void eachParam(UFunction* fn, F f) { for (FField* k = fn->childProps; k; k = k->next) { auto* p = static_cast<FProperty*>(k); if ((p->pflags & CPF_Parm) && !(p->pflags & CPF_ReturnParm)) f(p); } }
@@ -58,6 +59,11 @@ static void moveButton(UObject* b, UFunction* fn, const void* parms, bool here, 
     if (lever) { FProperty* q = prop(fn, "bActivated"); p.setBool("IsActive", q && static_cast<const u8*>(parms)[q->offset]); }
     if (tell > -2) tellAll(b, p.fn, p.buf, tell); if (here) p.run();
 }
+// A mirrored press runs on every PC by itself, and the state it leads to travels on its own. When two players press within a moment, these cross on the way, and a switch may end up on here and off there.
+// So the host says once more how it is when things are quiet.
+static std::unordered_map<FGuid, double, GuidHash> g_settle;
+static void settle(UObject* self, const RuleX& x) { if (S.host() && x.ex.empty() && x.r.timer == Run::Mirror && G.IO && isA(self, G.IO)) g_settle[guidOf(self)] = S.now + 0.6; }
+static void settled() { for (auto it = g_settle.begin(); it != g_settle.end();) { Obj* r = S.now < it->second ? nullptr : objects::get(it->first); if (S.now >= it->second && (!r || objects::scanNow(*r, 1u << P_Props) || S.now > it->second + 3)) it = g_settle.erase(it); else ++it; } }
 static void hInteract(Peer& from, Reader& r) {
     const u8* begin = r.p; How how = How(r.u8_()); UObject* self = r.obj(); FName fname = r.name(); u8 objs = r.u8_(); if (r.bad) return;
     if (!self) { if (how != H_Tell) logf("%s: %s for an object that is not here", from.name.c_str(), str(fname).c_str()); return; }
@@ -71,7 +77,7 @@ static void hInteract(Peer& from, Reader& r) {
     u8 prev = g_actor; g_actor = S.host() ? from.id : 0; g_remote++; g_given.clear();
     if (entry && e->second.ev == Ev::Button) moveButton(comp, c.fn, c.buf, true, S.host() && how == H_Ask ? from.id : -2);
     c.run(); g_remote--; g_actor = prev;
-    if (!alive(self)) return; Obj* o = nullptr; for (UObject* q = self; q && !o; q = q->outer) if (G.IO && isA(q, G.IO)) o = objects::adopt(q);
+    if (!alive(self)) return; if (how == H_Mirror && x) settle(self, *x); Obj* o = nullptr; for (UObject* q = self; q && !o; q = q->outer) if (G.IO && isA(q, G.IO)) o = objects::adopt(q);
     if (o) objects::touch(*o);
     if (S.host() && !g_given.empty()) { auto v = std::move(g_given); g_given.clear(); logf("%s takes %zu objects from %s", from.name.c_str(), v.size(), x ? x->r.cls.c_str() : "?"); objects::giveHeld(from.id, v); }
 }
@@ -145,7 +151,7 @@ static void entryRun(HookCall& c) {
     if (G.IO && isA(c.self, G.IO)) if (Obj* o = objects::adopt(c.self)) objects::touch(*o);
     if (S.client()) { if (w == Run::Host || w == Run::Off) c.block = true; if (w == Run::Host) askHost(c.self, c.fn, c.parms); else if (w == Run::Mirror) { objects::flushNow(); Writer m; writeCall(m, H_Mirror, c.self, c.fn, c.parms); broadcast(M_Interact, m); } }
     else if (w == Run::Host && e.ev == Ev::Button) moveButton(firstObject(c.fn, c.parms), c.fn, c.parms, false, -1);
-    else if (w == Run::Mirror && S.anyLive()) { objects::flushNow(); Writer m; writeCall(m, H_Mirror, c.self, c.fn, c.parms); broadcast(M_Interact, m); }
+    else if (w == Run::Mirror && S.anyLive()) { objects::flushNow(); Writer m; writeCall(m, H_Mirror, c.self, c.fn, c.parms); broadcast(M_Interact, m); settle(c.self, *x); }
 }
 static void entryPre(HookCall& c) {
     g_ctx.push_back(0);                                                        // popped in entryPost, or here when the handler is blocked
@@ -241,13 +247,13 @@ static void hookGame() {
 Writer machineMsg() { Writer w; w.u8_(1); return w; }
 static void hMachine(Peer& from, Reader& r) { u8 k = r.u8_(); if (k == 2) { if (S.client()) hTimers(r); } else if (k == 1) money::hMachine(from, r); else if (k == 3) bench::hMachine(from, r); else if (k == 4) carrier::hMachine(from, r); else machines::hMachine(from, r); }
 void init() { on(M_Interact, hInteract); on(M_Machine, hMachine); }
-void reset() { g_rules.clear(); g_entries.clear(); g_deep.clear(); g_ctx.clear(); g_sentTimers.clear(); g_echoDepth = g_taking = 0; money::reset(); machines::reset(); }
-void shutdown() { undeep(); money::shutdown(); machines::shutdown(); }
+void reset() { undeep(); g_rules.clear(); g_entries.clear(); g_ctx.clear(); g_sentTimers.clear(); g_settle.clear(); g_echoDepth = g_taking = 0; money::reset(); machines::reset(); }
+void shutdown() { undeep(); g_settle.clear(); money::shutdown(); machines::shutdown(); }
 void onHost() { hookGame(); takeTimers(); machines::onStart(); money::onStart(); }
 void onLive() { hookGame(); takeTimers(); machines::onStart(); money::onStart(); }
 void onPeerLive(Peer& p) { money::onPeerLive(p); machines::onPeerLive(p); }
 void onPeerGone(u8 id) { bench::onPeerGone(id); }
-void tick() { machines::tick(); money::tick(); }
+void tick() { machines::tick(); money::tick(); if (S.host()) settled(); }
 std::string debugSave() {                                                      // SaveGame properties (what the object layer replicates) of every class seen so far
     std::string o; for (i32 i = 0; i < objectCount(); i++) { UObject* c = byIndex(i); if (c && objName(c->cls) == "BlueprintGeneratedClass" && classIs(static_cast<UClass*>(c), G.IO)) objects::classInfo(static_cast<UClass*>(c)); }
     for (auto& k : g_rules) if (k.second.known && classIs(k.first, G.IO)) { ClassInfo* i = objects::classInfo(k.first); o += i->name + ":"; for (auto* p : i->save) o += " " + str(p->name); if (!i->timerIds.empty()) o += " timers=" + std::to_string(i->timerIds.size()); o += "\n"; }

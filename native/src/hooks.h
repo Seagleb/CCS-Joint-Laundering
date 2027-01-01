@@ -18,7 +18,7 @@ bool hook(const char* cls, const char* fname, HookFn pre, HookFn post = nullptr,
 bool isHooked(UFunction* fn);
 void unhookAll();
 void pruneHooks();                                                // forget functions whose class was unloaded
-int hookCount();
+int hookCount(); std::string hookList();
 
 // A delegate that calls native code: bound to a function of a class default object that the game never uses itself.
 struct Delegate { i32 idx = -1, serial = 0; FName fn; };

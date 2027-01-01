@@ -38,7 +38,7 @@ void sayRest(Obj& r);                             // host: tell everybody how it
 void fasten(Obj& r); void loosen(Obj& r);         // it hangs on another object from now on and moves with it / it is on its own again
 void touch(Obj& r);                               // scan it with priority for a while
 void teleport(Obj& r, const FVector& p, const FQuat& q);
-bool scanNow(Obj& r);                             // detect and queue state changes immediately
+bool scanNow(Obj& r, u32 also = 0);                // detect and queue state changes immediately; also: parts to send even if they have not changed
 void flushNow();                                  // send what is queued
 void refreshBase(Obj& r);                         // treat the present state as already synchronised
 void despawn(const FGuid& g, bool toBank);        // locally, without telling anyone

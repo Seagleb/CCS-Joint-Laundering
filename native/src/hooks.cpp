@@ -83,6 +83,9 @@ void unhookAll() {
     g_n = 0; g_at.clear();
 }
 void pruneHooks() { for (int i = 0; i < g_n; i++) { Slot& s = g_slot[i]; if (s.fn && !(alive(s.fn, s.idx) && serialOf(s.fn) == s.serial)) { g_at.erase(s.fn); s = {}; } } }
+std::string hookList() {                                                        // tests: b before, a after, d also caught when Blueprint code calls it, n native
+    std::string r; for (int i = 0; i < g_n; i++) { Slot& s = g_slot[i]; if (!s.fn || !alive(s.fn, s.idx) || serialOf(s.fn) != s.serial) continue; r += s.pre ? 'b' : '-'; r += s.post ? 'a' : '-'; r += !s.fn->script.num ? 'n' : s.fn->funcFlags & FUNC_Native ? 'd' : '-'; r += ' ' + path(s.fn) + '\n'; } return r;
+}
 int hookCount() { int n = 0; for (int i = 0; i < g_n; i++) if (g_slot[i].fn) n++; return n; }
 
 static std::unordered_map<UFunction*, HookFn> g_sinks;

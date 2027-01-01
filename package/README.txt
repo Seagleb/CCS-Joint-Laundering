@@ -23,8 +23,9 @@ By hand: copy everything inside the folder "files" to
   Cash Cleaner Simulator\CashCleanerSimulator\Binaries\Win64
 
 Updating from an older version: the same three steps. Nothing has to be
-removed first. Everybody should update. 1.2.1 can still play together with
-1.2, but then the fix below only works in part. 1.0 and 1.1 cannot join.
+removed first. Everybody should update. 1.2.2 can still play together with
+1.2.1 and 1.2, but then the fixes below only work in part. 1.0 and 1.1
+cannot join.
 
 To remove the mod, start Uninstall.bat.
 
@@ -64,6 +65,19 @@ HOW IT WORKS
 - The pause menu does not stop the game while others are playing.
 
 
+NEW IN 1.2.2
+- Fixed: a guest could not start or stop the music of the old boombox.
+- Fixed: the CO-OP button lay over a corner of SETTINGS in the pause menu
+  and touched PLAY in the main menu. It now has its own place on small,
+  large and wide screens.
+- Fixed: when two players pressed the same switch or boombox at almost the
+  same moment, it could end up on for one and off for the other.
+- Fixed: guests got no calls and messages when the host had been a guest
+  before and had not restarted the game.
+- Fixed: when a guest left and joined again without restarting the game,
+  the others saw late what that guest combined in the hands.
+
+
 NEW IN 1.2.1
 - Fixed: when a guest put a money counter on a table, the table was pushed
   into the floor, and the counter jumped around while it was counting.
@@ -97,7 +111,7 @@ NEW IN 1.1
 KNOWN LIMITS
 - This is an early version. Keep a copy of a save that matters to you:
   %LOCALAPPDATA%\CashCleanerSimulator\Saved\SaveGames
-- It was only tested with two players. More players still need a real test.
+- It has been played by up to three players. More still need a real test.
 - The endings of the story have not been tried in co-op.
 - If two players choose different answers in the same chat at the same
   moment, the host's answer counts.
@@ -115,8 +129,12 @@ IF SOMETHING GOES WRONG
   again. The host's world is the one that counts.
 - A log of the mod is in the game's folder, in
   CashCleanerSimulator\Binaries\Win64\ue4ss\Mods\CashCleanerCoop\coop.log
-  Both players' logs help to find a mistake. Copy them before you start the
-  game again: every start begins a new one.
+  Copy it before you start the game again: every start begins a new one.
+- Found a bug? Report it here and say what you were doing at that moment:
+  https://github.com/Seagleb/CCS-Joint-Laundering/issues
+  The logs of the host and the guest help a lot. They contain Steam names
+  and the host's Steam ID, and everybody can read what is posted there, so
+  take those out first if you do not want to share them.
 
 
 The mod is loaded by UE4SS 4.0.0 (https://github.com/UE4SS-RE/RE-UE4SS),
