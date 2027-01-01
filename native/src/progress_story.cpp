@@ -12,6 +12,14 @@ static constexpr const char *SAFE = "/Game/Maps/GasholderSandbox/GSafe.GSafe_C",
 static bool g_dropped = false;                                                    // the safe has come down on this PC
 template <class F> static void each(const char* cls, F f) { auto* c = static_cast<UClass*>(find(cls)); if (c) for (i32 i = 0; i < objectCount(); i++) { UObject* o = byIndex(i); if (o && o != c->cdo && !(o->flags & 0x30) && isA(o, c) && alive(o)) f(o); } }
 static void dropPre(HookCall& c) { if (g_dropped) c.block = true; g_dropped = true; }
+// The safe sequence registers racks and loot with fresh IDs during preparation, then reveals them at the end.
+// Keep the scene and level changes local, but let only the host supply both groups of objects.
+static void safeGroupPre(HookCall& c) {
+    if (!S.client() || S.phase != Phase::Live || c.self != G.objects) return;
+    static const FName safe = name("Object.InitializationGroup.Safe"), storage = name("Object.InitializationGroup.Storage");
+    const FName group = c.a<FName>("Group");
+    if (group == safe || group == storage) c.block = true;
+}
 static bool isWait(FName t) { static FName w = name("World.Event.WaitForSafeFalling"); return t == w; }
 static void dropSafe() { if (!g_dropped) each(SAFE, [](UObject* o) { logf("the safe comes down"); Call c(o, "DropSafe"); c.run(); }); }            // somebody walked under it
 static void openArea(FName t) {
@@ -44,6 +52,14 @@ static const GateDef g_gate[] = {
 static const MirrorDef g_mirrored[] = {{SWorld, "WorldEvents", nullptr, takeEvents}};
 static void sInit() { gates(g_gate, int(std::size(g_gate))); mirrors(g_mirrored, int(std::size(g_mirrored))); topic(T_World, hWorld); }
 static void sReset() { g_dropped = false; }
-static void sStart() { g_heard = false; if (UObject* w = sub(SWorld)) gated(w, "PostWorldMessage", msgPre, msgPost); each(SAFE, [](UObject* o) { gated(o, "DropSafe", dropPre); }); }
+static void sStart() {
+    g_heard = false;
+    if (UObject* w = sub(SWorld)) gated(w, "PostWorldMessage", msgPre, msgPost);
+    each(SAFE, [](UObject* o) { gated(o, "DropSafe", dropPre); });
+    if (S.client()) {
+        gated(G.objects, "PreInitializeGroup", safeGroupPre);
+        gated(G.objects, "FinishGroupInitialization", safeGroupPre);
+    }
+}
 const Part story = {sInit, sReset, nullptr, sStart, nullptr, nullptr};
 }

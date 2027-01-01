@@ -3,7 +3,7 @@
 #include "progress.h"
 
 namespace coop::progress {
-enum Sub : u8 { SQuest, SMarket, SPhone, SDialogue, SWorld, STime, SGenerator, SPlayerState, SGameMode, SWorkbench, S_COUNT };
+enum Sub : u8 { SQuest, SMarket, SPhone, SDialogue, SWorld, STime, SGenerator, SPlayerState, SGameMode, SWorkbench, SCat, S_COUNT };
 UObject* sub(Sub s);                                           // instance in the current world (cached), null when there is none
 
 // What a function may do on a client. Everything runs normally on the host and without a session.

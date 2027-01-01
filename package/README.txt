@@ -23,7 +23,7 @@ By hand: copy everything inside the folder "files" to
   Cash Cleaner Simulator\CashCleanerSimulator\Binaries\Win64
 
 Updating from an older version: the same three steps. Nothing has to be
-removed first. 1.2.5 uses the same protocol as 1.2 through 1.2.4. Update
+removed first. 1.2.6 uses the same protocol as 1.2 through 1.2.5. Update
 every PC for all the fixes below. Players on 1.0 or 1.1 cannot join.
 
 To remove the mod, start Uninstall.bat.
@@ -63,6 +63,14 @@ HOW IT WORKS
 - When a guest leaves, the things they carried stay in the workshop.
 - When the host leaves, the session ends for everybody.
 - The pause menu does not stop the game while others are playing.
+
+
+NEW IN 1.2.6
+- The safe-room cinematic now adds one shared set of items and shelves.
+  Update every player before the scene. Existing duplicates stay in saves.
+- Guests can see the cat when it arrives and when they rejoin. Check that
+  the cat is enabled in your game settings.
+- Loose bills now clear lingering wet effects when they are dry.
 
 
 NEW IN 1.2.5
@@ -140,7 +148,8 @@ KNOWN LIMITS
 - The endings of the story have not been tried in co-op.
 - If two players choose different answers in the same chat at the same
   moment, the host's answer counts.
-- The cat goes its own way on every screen.
+- To see the cat, enable it in your game settings. The cat follows the
+  host's position updates, but its actions can differ between players.
 
 
 IF SOMETHING GOES WRONG

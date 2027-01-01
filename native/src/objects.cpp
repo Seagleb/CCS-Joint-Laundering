@@ -296,15 +296,31 @@ static void outState(Obj& r, u32 mask, const u64* now, bool forceFull = false) {
     O.nState++; r.tSent = S.now; memcpy(r.part, now, sizeof r.part); stats.sentState++;
 }
 static bool talking() { return S.client() ? g_ready : S.anyLive(); }
+// Pooled bills can keep the old wet effect even when their saved modifiers already
+// match. Repair the display from the game data without changing the bill itself.
+static bool dryBill(UObject* o) {
+    UObject* m = COMP(o, "ModifierComponent");
+    FProperty* p = m ? PROP(m, "SelfModifiers") : nullptr; if (!p) return false;
+    static const FName wet = name("Object.Modifier.Wet");
+    auto* value = static_cast<float*>(mapFind(&p->at<u8>(m), p, &wet));
+    return !value || *value <= 0;
+}
 bool scanNow(Obj& r, u32 also) {
     if (r.news || !valid(r) || (r.ci->flags & (CF_LocalOnly | CF_NoState))) return false;
+    const bool bill = r.ci->name == "BP_MoneyBill_C";
+    if (bill && S.client() && (getBool(r.o, "bWetFxEnabledByModifier") || ref<float>(r.o, "Wetness") > 0 || alive(ref<UObject*>(r.o, "WetFX"))) && dryBill(r.o)) {
+        Call refresh(r.o, "HandleModifiers"); refresh.run();
+    }
     u64 p[P_COUNT]; fingerprint(r, p); u32 mask = also; for (int i = 0; i < P_COUNT; i++) if (p[i] != r.part[i]) mask |= 1u << i;
     if (!mask) return false;
     if (S.client() && S.now < r.quiet) {                                        // after-effects of something the host sent; contents are always real changes
         for (int i = 0; i < P_COUNT; i++) if (i != P_Inner) r.part[i] = p[i];
         mask &= 1u << P_Inner; if (!mask) return false;
     }
-    if (S.now - r.tSent < (r.busy < 12 || r.ci->flags & CF_Fast ? 0.08 : r.busy < 25 || mask != 1u << P_Mods ? 0.5 : 2.5)) return false;     // what changes all the time is sent less often, things that dry very rarely
+    // Rate-limit gradual drying, but send the last change at the normal rate.
+    const double interval = r.busy < 12 || (r.ci->flags & CF_Fast) ? 0.08 : r.busy < 25 || mask != (1u << P_Mods) ? 0.5 : 2.5;
+    const double elapsed = S.now - r.tSent;
+    if (elapsed < 0.08 || (elapsed < interval && !(bill && S.host() && mask == (1u << P_Mods) && dryBill(r.o)))) return false;
     r.busy = std::max(0.0f, r.busy - float(S.now - r.tSent)) + 1;
     if (talking()) outState(r, mask, p); else { memcpy(r.part, p, sizeof p); copyInner(r); }
     return true;

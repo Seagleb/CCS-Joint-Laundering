@@ -1,5 +1,6 @@
 #include "players.h"
 #include "avatar.h"
+#include "progress_int.h"
 #include <algorithm>
 #include <cmath>
 namespace coop::progress { void fire(ue::UObject* o, const char* event, void (*fill)(ue::Call&)); }      // calls the listeners of an event
@@ -80,8 +81,60 @@ static bool rPose(Reader& r, int& id, u32& t, avatar::Pose& p) {
     id = r.u8_(); t = r.pod<u32>(); float x = r.pod<float>(), y = r.pod<float>(), z = r.pod<float>(); p.feet = {x, y, z}; p.yaw = r.pod<u16>() * (360.0f / 65536); p.pitch = r.pod<i16>() / 100.0f; p.eye = r.u8_(); p.flags = r.u8_();
     return !r.bad && std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::fabs(x) + std::fabs(y) + std::fabs(z) < 1e7f;
 }
+// The cat is a character, outside the shared object list. Append its position after the
+// counted player poses so older guests can still read the same packet.
+static bool writeCat(Writer& w) {
+    UObject* sub = progress::sub(progress::SCat);
+    UObject* cat = sub ? ref<UObject*>(sub, "Cat") : nullptr;
+    if (!alive(cat) || !getBool(sub, "bIntroduced") || !alive(rootOf(cat))) return false;
+    const auto& x = worldXf(rootOf(cat));
+    w.u8_(getBool(cat, "bHidden") ? 1 : 0);
+    w.pod(float(x.pos.x)); w.pod(float(x.pos.y)); w.pod(float(x.pos.z)); w.pod(float(toRot(x.rot).yaw));
+    return true;
+}
+struct CatTarget { FVector pos; float yaw = 0; bool hidden = false; double until = -1, retry = -1; };
+static CatTarget g_cat;
+static void readCat(Reader& r) {
+    if (!S.client() || S.phase != Phase::Live || r.left() != 17) return;
+    u8 hidden = r.u8_();
+    FVector pos{r.pod<float>(), r.pod<float>(), r.pod<float>()};
+    float yaw = r.pod<float>();
+    if (r.bad || hidden > 1 || !(dist2(pos, {}) < 1e12) || !(std::fabs(yaw) <= 360)) return;
+    g_cat.pos = pos; g_cat.yaw = yaw; g_cat.hidden = hidden != 0; g_cat.until = S.now + 0.5;
+}
+static void followCat() {
+    if (!S.client() || S.now > g_cat.until) return;
+    UObject* sub = progress::sub(progress::SCat); if (!sub) return;
+    if (!getBool(sub, "bIntroduced")) {
+        progress::Guard guard;
+        Call c(sub, "IntroduceCat"); c.set("Location", g_cat.pos); c.run();
+    }
+    UObject* cat = ref<UObject*>(sub, "Cat");
+    if (!alive(cat)) {
+        // A save can contain the introduction without a live character. Respect the local cat setting.
+        if (S.now < g_cat.retry) return;
+        g_cat.retry = S.now + 1;
+        Call enabled(sub, "IsCatEnabledBySettings"); enabled.run();
+        if (enabled.getBool("bEnabled")) { Call spawn(sub, "SpawnCat"); spawn.setBool("bFit", true); spawn.run(); }
+        return;
+    }
+    if (!alive(rootOf(cat))) return;
+    if (UObject* hands = pickup()) if (ref<UObject*>(hands, "PickedUpProxy") == cat) return;
+    if (getBool(cat, "bHidden") != g_cat.hidden) {
+        Call c(cat, "SetActorHiddenInGame"); c.setBool("bNewHidden", g_cat.hidden); c.run();
+    }
+    if (g_cat.hidden) return;
+    FVector at = worldXf(rootOf(cat)).pos;
+    double d = dist2(at, g_cat.pos); if (d < 10 * 10) return;
+    // Ease out ordinary drift. Catch up at once after a long jump or entering the session.
+    double a = d > 250 * 250 ? 1.0 : 1.0 - std::exp(-15 * S.dt);
+    at.x += (g_cat.pos.x - at.x) * a; at.y += (g_cat.pos.y - at.y) * a; at.z += (g_cat.pos.z - at.z) * a;
+    Call c(cat, "K2_SetActorLocationAndRotation"); c.set("NewLocation", at);
+    c.set("NewRotation", FRotator{0, g_cat.yaw, 0}); c.setBool("bTeleport", true); c.run();
+}
 static void hPlayer(Peer& from, Reader& r) {
     int n = r.u8_(); for (int i = 0; i < n && i < MAX_PLAYERS; i++) { int id; u32 t; avatar::Pose p; if (!rPose(r, id, t, p)) return; if (S.host()) { if (from.st != Phase::Live || i) return; id = from.id; } avatar::put(u8(id), t, p); g_clock[id] = t; }
+    if (n <= MAX_PLAYERS) readCat(r);
 }
 static void sendPoses() {
     static double next = 0; if (S.now < next || (S.host() && !S.anyLive())) return; next = std::max(next + 0.033, S.now); Writer w, all; int n = 0;
@@ -89,7 +142,10 @@ static void sendPoses() {
     static avatar::Pose last; static u32 lastT = 0; avatar::Pose me;
     if (ownPose(me)) { bool same = dist2(me.feet, last.feet) < 0.04 && std::fabs(me.yaw - last.yaw) < 0.3f && std::fabs(me.pitch - last.pitch) < 0.3f && std::fabs(me.eye - last.eye) < 0.5f && me.flags == last.flags; if (!same || S.now * 1000 - lastT > 250) { last = me; lastT = u32(S.now * 1000); } put(S.me, lastT, last); }
     if (S.host()) for (auto& p : S.peers) if (const avatar::Pose* q = avatar::latest(p.id)) put(p.id, g_clock[p.id], *q);
-    if (!n) return; all.u8_(u8(n)); all.raw(w.b.data(), w.b.size()); broadcast(M_Player, all, false);
+    static double nextCat = 0;
+    bool cat = false;
+    if (S.host() && S.now >= nextCat) { nextCat = S.now + 0.1; cat = writeCat(w); }
+    if (!n && !cat) return; all.u8_(u8(n)); all.raw(w.b.data(), w.b.size()); broadcast(M_Player, all, false);
 }
 
 // ---- what a client carries in its inventory: the host puts it on the floor when that player leaves
@@ -149,12 +205,13 @@ void init() {
     on(M_Grant, hGrant); on(M_Player, hPlayer); on(M_Inventory, hInventory);
     if (!hook("/Script/CashCleanerSim.PlayerCharacter", "OnPickupConfigurationChanged", nullptr, onHandsChanged)) logf("players: no event for the hands, using the slow way");
 }
-void reset() { g_hands.clear(); g_left.clear(); g_quiet = 0; g_slotsTold = false; g_doors.clear(); g_doorScan = 0; avatar::reset(); }
+void reset() { g_cat = {}; g_hands.clear(); g_left.clear(); g_quiet = 0; g_slotsTold = false; g_doors.clear(); g_doorScan = 0; avatar::reset(); }
 void shutdown() {
+    g_cat = {};
     if (G.ok() && G.pawn) for (auto& d : g_doors) if (d.other) { d.other = false; avatar::Pose me; if (alive(d.o, d.idx) && !(ownPose(me) && inside(d, me.feet))) { Call c(d.o, DOOR_OUT); c.set("OtherActor", G.pawn); c.run(); } }
     g_doors.clear(); g_doorScan = 0; g_hands.clear(); g_left.clear(); g_inv.clear(); g_news.clear(); g_clock.clear(); g_slotsTold = false; avatar::shutdown(); }
 void onHost() { g_hands.clear(); }
 void onLive() { g_hands.clear(); g_slotsTold = false; }
 void onPeerLive(Peer&) {}
-void tick() { syncHands(); syncCart(); sendPoses(); sendSlots(); avatar::tick(); doors(); }
+void tick() { syncHands(); syncCart(); sendPoses(); followCat(); sendSlots(); avatar::tick(); doors(); }
 }

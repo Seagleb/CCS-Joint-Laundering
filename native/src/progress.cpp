@@ -12,7 +12,7 @@ std::string hex(const FGuid& g) { char b[40]; snprintf(b, sizeof b, "%08X%08X%08
 
 // ---- subsystems
 static const char* const g_subCls[S_COUNT] = {"QuestSubsystem", "MarketSubsystem", "SmartphoneSubsystem", "DialogueSubsystem", "WorldStateSubsystem", "/Script/LucidCore.LucidTimeSubsystem",
-    "QuestGenerator", "GameplayPlayerState", "GameplayGameMode", "/Game/Core/Workbench/BP_WorkbenchSubsystem.BP_WorkbenchSubsystem_C"};
+    "QuestGenerator", "GameplayPlayerState", "GameplayGameMode", "/Game/Core/Workbench/BP_WorkbenchSubsystem.BP_WorkbenchSubsystem_C", "/Game/Core/Cat/BP_CatSubsystem.BP_CatSubsystem_C"};
 struct SubRef { UObject* o = nullptr; i32 idx = 0, ser = 0; double tried = -10; };
 static SubRef g_sub[S_COUNT];
 UObject* sub(Sub s) {

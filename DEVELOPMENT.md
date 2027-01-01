@@ -1,6 +1,6 @@
 # Joint Laundering: development notes
 
-Version 1.2.5 targets game version 1.7.5.1419 and keeps protocol 120 from 1.2 through 1.2.4. Update all players for the full set of fixes. What players read is [package/README.txt](package/README.txt). Until 2026-12-30 the mod was called Cash Cleaner Co-op; its folder in the game (`CashCleanerCoop`) and its DLL keep the old name, so that installing replaces an older copy.
+Version 1.2.6 targets game version 1.7.5.1419 and keeps protocol 120 from 1.2 through 1.2.5. Update all players for the full set of fixes. What players read is [package/README.txt](package/README.txt). Until 2026-12-30 the mod was called Cash Cleaner Co-op; its folder in the game (`CashCleanerCoop`) and its DLL keep the old name, so that installing replaces an older copy.
 
 ## Folders
 | Path | What |
@@ -68,6 +68,8 @@ For a new version change `CCS_VERSION` in `native/src/session.h`. The numbers fo
 - **Guests** cannot earn achievements or change Steam statistics in somebody else's game (`guest.cpp`).
 
 ## Traps
+- A loose bill's wet appearance can disagree with its saved modifiers. Guests call `HandleModifiers` when the bill still shows wet effects without a positive wet modifier. The host sends the final dry state at the normal update rate even after a long drying cycle.
+- The safe cinematic registers the contents of both the safe and storage before it reveals them. Guests skip both `PreInitializeGroup` and `FinishGroupInitialization` for these groups in `progress_story.cpp`. Skipping only the second call still sends extra items to the host. To check for duplicates, count the new racks (16 folding and 2 small) and compare their IDs on both sides. Two matching worlds can both contain duplicates.
 - For 0.35 s after a state from the host, changes on a guest count as after-effects and are not sent. A real action of the player has to call `objects::commit`.
 - A money stack that nobody holds falls apart into bills in the next frame, also in single player.
 - Nothing may be sent about a thing before its `M_Spawn` (`Obj::news`). A pile that a guest picks up in the very frame in which it was made was announced too early: the host did not know it, had it deleted, and kept a copy in mid-air that nobody could take.
@@ -106,6 +108,7 @@ For a new version change `CCS_VERSION` in `native/src/session.h`. The numbers fo
 - `StickerState` stores the component name outside reflection. The serializer checks the layout and uses the existing component reference format. For older labels with no attachment, the mod tries the object's root. Remote label tools suppress the placement guide.
 
 ## What was tested
+- **1.2.6** Two local copies shared one set of safe and storage items with either player triggering the scene. Cat introduction, visibility, recovery and rejoining passed. A forced stale wet effect on a dry bill cleared and genuinely wet bills kept their effects. The original intermittent trigger is unknown. These tests ran without rendering.
 - **1.2.4** compiled from a clean set of translation units. The installer passed clean installation, upgrade, removal and conflict checks. An offline test with 204 simulated Steam friends checked discovery and connection cleanup. A separate test checked sticker component names through the serializer, including an absent name, a repeated name and a truncated message. An earlier build found and joined a 1.2.3 host on one PC. The released package then passed a two-copy test of joining, the UV table, all five collection boards (including simultaneous additions), labels, the placement guide and finished dryer piles. Discovery between two real Steam accounts still needs testing.
 - **1.2.5** The guest's dryer still showed 30 seconds in soft mode. The engine accepts a double argument for both float and double properties. The balloon lever could already be in position before the roof animation started. Two copies running the packaged 1.2.5 agreed on both dial settings and played the roof sequence. Versions 1.2.4 and 1.2.5 also joined each other with matching worlds in both directions. In an earlier test on a single Steam account, the guest found and joined a host even without an advertised game.
 - **Over Steam:** 1.0, 1.1 and 1.2 by two players, about 40 minutes in all, each time in a new game; 1.2.1 by up to three players, one and a half hours. Each version fixes what turned up in the session before.
@@ -118,7 +121,7 @@ For a new version change `CCS_VERSION` in `native/src/session.h`. The numbers fo
 - A guest cannot move a heavy thing by throwing something at it; carts do move it.
 - Two different answers in one chat in the same moment: the host's counts.
 - A loose thing close to a cart's handle stops the player who pushes: that is the game's own physics, also in single player.
-- The cat runs separately on every PC.
+- Each PC still runs the cat's behavior and interactions. The host appends visibility, position and yaw to player updates when the cat is present. The guest uses the game's introduction and spawn functions, respects the local cat setting and leaves a cat held by the guest alone. Older versions ignore the extra bytes or send no cat data.
 - A bag of the class `BP_Case` took nothing in when a test put cash into it; not looked into.
 - Once the host's log said "could not create None" when the tanks fell; nothing was missing.
 
