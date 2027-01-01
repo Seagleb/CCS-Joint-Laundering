@@ -132,9 +132,9 @@ IF SOMETHING GOES WRONG
   Copy it before you start the game again: every start begins a new one.
 - Found a bug? Report it here and say what you were doing at that moment:
   https://github.com/Seagleb/CCS-Joint-Laundering/issues
-  The logs of the host and the guest help a lot. They contain Steam names
-  and the host's Steam ID, and everybody can read what is posted there, so
-  take those out first if you do not want to share them.
+  The logs of the host and the guest help a lot. They can contain Steam
+  names, Steam IDs and IP addresses of everybody who played, and what is
+  posted there is public, so take those out first.
 
 
 The mod is loaded by UE4SS 4.0.0 (https://github.com/UE4SS-RE/RE-UE4SS),

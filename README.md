@@ -87,7 +87,7 @@ Every player needs their own copy of the game and the same version of the mod. T
 
 [Open an issue](https://github.com/Seagleb/CCS-Joint-Laundering/issues) and say what you were doing when it happened, whether you were the host or a guest, and which version of the mod you have.
 
-The mod's log helps a lot. It is in the game's folder, in `CashCleanerSimulator\Binaries\Win64\ue4ss\Mods\CashCleanerCoop\coop.log`. Copy it before you start the game again, because every start begins a new one. It contains Steam names and the host's Steam ID, and everybody can read an issue, so take those out first if you don't want to share them.
+The mod's log helps a lot. It is in the game's folder, in `CashCleanerSimulator\Binaries\Win64\ue4ss\Mods\CashCleanerCoop\coop.log`. Copy it before you start the game again, because every start begins a new one. It can contain Steam names, Steam IDs and IP addresses of everybody who played, and an issue is public, so take those out before you attach it.
 
 ---
 
