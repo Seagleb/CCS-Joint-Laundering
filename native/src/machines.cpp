@@ -95,7 +95,8 @@ static void dryerTick() {
         Obj& r = *objects::all()[i]; if (r.ci->name != "BP_Dryer_C" || !objects::valid(r)) continue; const FName mode = ref<FName>(r.o, "DryingMode"); FName& old = g_modes[r.g]; if (old == mode) continue; old = mode;
         auto* k = static_cast<UClass*>(find("/Script/Engine.KismetSystemLibrary")); UObject *set = k ? k->cdo : nullptr, *knob = ref<UObject*>(r.o, "SM_DryerRotator"); if (!set) return;
         tell(set, "SetNamePropertyByName", [&](Call& c) { c.set("Object", r.o); c.set("PropertyName", name("DryingMode")); c.set("Value", mode); });
-        tell(set, "SetFloatPropertyByName", [&](Call& c) { c.set("Object", r.o); c.set("PropertyName", name("Duration")); c.set("Value", ref<float>(r.o, "Duration")); });
+        // This engine exposes one setter for both float and double properties. Its argument is always a double.
+        tell(set, "SetDoublePropertyByName", [&](Call& c) { c.set("Object", r.o); c.set("PropertyName", name("Duration")); c.set("Value", double(ref<float>(r.o, "Duration"))); });
         if (knob && alive(knob)) tell(knob, "K2_SetRelativeRotation", [&](Call& c) { c.set("NewRotation", ref<FRotator>(knob, "RelativeRotation")); });
         for (const char* f : {"UpdateMode", "UpdateTimer"}) tell(r.o, f, [](Call&) {});
     }
@@ -140,7 +141,8 @@ static void showStory(UObject* o, const std::string& n) {
         Call s(o, "SwitchState"); if (!s.fn) return; s.run(); const bool on = getBool(o, "SwitchIsOn"); if (s.getBool("Switch is On") != on) { Call c(o, "PublicSwitchEvent"); c.setBool("On", on); c.setBool("bSilent", false); c.run(); }
     } else if (n == "BP_BalloonManager_C" && S.client()) {                      // the lever that opens the roof, and the balloon that fills two seconds later
         UObject *l = ref<UObject*>(o, "GasActivateSwitch"), *b = ref<UObject*>(o, "BalloonActor"); const bool on = getBool(o, "IsTubeActivated");
-        if (l && alive(l) && getBool(l, "bActivated") != on) {
+        // A remote button press can move the lever before the host sends the state that starts the roof animation.
+        if (alive(l) && (getBool(l, "bActivated") != on || (on && !alive(ref<UObject*>(o, "RoofAnimSeq"))))) {
             { Call c(l, "SetupState"); c.setBool("IsActive", on); c.run(); } setBool(o, "IsTubeActivated", false);
             Call c(o, "BndEvt__BP_BalloonManager_GasActivateSwitch_K2Node_ComponentBoundEvent_1_OnButtonPushedEvent__DelegateSignature"); if (c.fn) { c.set("Lever", l); c.setBool("bActivated", on); replay(c); } setBool(o, "IsTubeActivated", on);
         }

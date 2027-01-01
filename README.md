@@ -12,13 +12,13 @@
 </p>
 
 <p align="center">
-  Version 1.2.4 · made for game version 1.7.5.1419 on Steam · 18 MB
+  Version 1.2.5 · made for game version 1.7.5.1419 on Steam · 18 MB
 </p>
 
 ## Install
 
 1. Close the game.
-2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip: `JointLaundering-1.2.4.zip` under **Assets**, not *Source code*.
+2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip: `JointLaundering-1.2.5.zip` under **Assets**, not *Source code*.
 3. Extract the whole zip into any folder.
 4. Run `Install.bat`. It finds the game and copies the mod there. If Windows warns about the file, choose *More info*, then *Run anyway*.
 5. Start the game through Steam as always. The main menu and the pause menu now have a **CO-OP** button.
@@ -71,9 +71,9 @@ Every player needs their own copy of the game. Install the same version of the m
 - In somebody else's game a guest earns no achievements.
 - The endings of the story have not been tried in co-op.
 
-**New in 1.2.4**
+**New in 1.2.5**
 
-This update addresses disappearing bills on the UV table, empty collection boards, invisible stacks in the dryer, and label placement. The **CO-OP** panel also checks for hosts when Steam leaves a friend's game status blank. [Read the release notes](https://github.com/Seagleb/CCS-Joint-Laundering/releases/tag/v1.2.4).
+Guests now see 15 seconds on the dryer when soft mode is selected. They also see the roof open when someone pulls the balloon machine's lever. [Read the release notes](https://github.com/Seagleb/CCS-Joint-Laundering/releases/tag/v1.2.5).
 
 <details>
 <summary>If something goes wrong</summary>

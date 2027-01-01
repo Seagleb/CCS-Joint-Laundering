@@ -23,7 +23,7 @@ By hand: copy everything inside the folder "files" to
   Cash Cleaner Simulator\CashCleanerSimulator\Binaries\Win64
 
 Updating from an older version: the same three steps. Nothing has to be
-removed first. 1.2.4 uses the same protocol as 1.2 through 1.2.3. Update
+removed first. 1.2.5 uses the same protocol as 1.2 through 1.2.4. Update
 every PC for all the fixes below. Players on 1.0 or 1.1 cannot join.
 
 To remove the mod, start Uninstall.bat.
@@ -63,6 +63,13 @@ HOW IT WORKS
 - When a guest leaves, the things they carried stay in the workshop.
 - When the host leaves, the session ends for everybody.
 - The pause menu does not stop the game while others are playing.
+
+
+NEW IN 1.2.5
+- Guests saw 30 seconds on the dryer even when it was set to 15 seconds.
+  The time now matches the dial on both settings.
+- Guests could see the balloon machine's lever move while the roof stayed
+  shut on their screen. They now see the roof open too.
 
 
 NEW IN 1.2.4
