@@ -12,18 +12,18 @@
 </p>
 
 <p align="center">
-  Version 1.2.3 · made for game version 1.7.5.1419 on Steam · 18 MB
+  Version 1.2.4 · made for game version 1.7.5.1419 on Steam · 18 MB
 </p>
 
 ## Install
 
 1. Close the game.
-2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip: `JointLaundering-1.2.3.zip` under **Assets**, not *Source code*.
+2. [Download](https://github.com/Seagleb/CCS-Joint-Laundering/releases/latest) the zip: `JointLaundering-1.2.4.zip` under **Assets**, not *Source code*.
 3. Extract the whole zip into any folder.
 4. Run `Install.bat`. It finds the game and copies the mod there. If Windows warns about the file, choose *More info*, then *Run anyway*.
 5. Start the game through Steam as always. The main menu and the pause menu now have a **CO-OP** button.
 
-Every player needs their own copy of the game and the same version of the mod. To update, do the same again. To remove the mod, run `Uninstall.bat`.
+Every player needs their own copy of the game. Install the same version of the mod on every PC for all fixes. To update, do the same again. To remove the mod, run `Uninstall.bat`.
 
 <p align="center">
   <img src="pictures/main-menu.png" width="640" alt="The main menu of the game with the new button CO-OP next to PLAY">
@@ -50,7 +50,7 @@ Every player needs their own copy of the game and the same version of the mod. T
 <details>
 <summary>Without Steam, in the same home network or over a VPN</summary>
 
-- The host switches on *Joining by IP address* before **START HOSTING**. The panel then shows the address. A password is possible.
+- The host switches on *Joining by IP address* before **START HOSTING**. The panel then shows the address. The optional password applies to direct connections. Steam friends can join without it.
 - The others type that address into **CO-OP** in the main menu.
 - The mod uses TCP port 27488. Windows may ask the host to allow it.
 
@@ -71,7 +71,7 @@ Every player needs their own copy of the game and the same version of the mod. T
 - In somebody else's game a guest earns no achievements.
 - The endings of the story have not been tried in co-op.
 
-**New in 1.2.3:** the mod's log no longer contains IP addresses and Steam IDs. Since 1.2.2 guests can start and stop the music on every boombox, and the **CO-OP** button no longer covers part of the menu. Everything else that changed is on the [releases page](https://github.com/Seagleb/CCS-Joint-Laundering/releases).
+**New in 1.2.4** ? This update addresses disappearing bills on the UV table, empty collection boards, invisible stacks in the dryer, and label placement. The **CO-OP** panel also checks for hosts when Steam leaves a friend's game status blank. [Read the release notes](https://github.com/Seagleb/CCS-Joint-Laundering/releases/tag/v1.2.4).
 
 <details>
 <summary>If something goes wrong</summary>
@@ -79,6 +79,7 @@ Every player needs their own copy of the game and the same version of the mod. T
 - **No CO-OP button:** run `Install.bat` again. If an antivirus program removed `dwmapi.dll` or `ccscoop.dll`, allow the file there.
 - **"Different mod version" or "Different game version":** bring both PCs to the same version.
 - **The game does not start any more after a game update:** run `Uninstall.bat` and wait for a new version of the mod.
+- **A friend is hosting but is not in your list:** Give the list a few seconds to refresh. Check that the host appears online on Steam, or ask them to click **INVITE**.
 - **Something looks different on two screens:** the guest leaves and joins again. The host's world is the one that counts.
 
 </details>

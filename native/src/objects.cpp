@@ -39,7 +39,9 @@ static std::unordered_map<UClass*, ClassInfo> g_cls;
 static std::unordered_map<FGuid, u64, GuidHash> g_bankSent;                    // stored states the other side has (hash)
 static std::unordered_map<FGuid, u8, GuidHash> g_limbo;                        // host: objects a client has put away (its inventory)
 static std::vector<std::pair<u8, FGuid>> g_fix;                                // host: corrections to send at the end of the tick
+static std::unordered_map<FGuid, double, GuidHash> g_kept;                      // host: things that a client thought it had put away, and when. They stay in the world
 static std::vector<std::pair<FGuid, FGuid>> g_into;                             // host: (thing, what a client has put it into) of the batch that is being worked off
+static std::vector<FGuid> g_mend;                                                // things with stickers that the game cannot draw, see mendStickers
 static u32 g_stamp = 0; static size_t g_cursor = 0; static i32 g_bankCursor = 0;
 struct Change { u64 h = 0; double tSeen = 0, tSent = 0; };                     // a stored thing whose latest state the others do not have yet
 static std::unordered_map<FGuid, Change, GuidHash> g_changing; static std::vector<FGuid> g_queue; static size_t g_queuePos = 0;
@@ -110,25 +112,35 @@ Obj* get(UObject* o) { auto it = g_ptr.find(o); return it != g_ptr.end() && it->
 bool valid(const Obj& r) { return alive(r.o, r.idx) && serialOf(r.o) == r.serial && guidOf(r.o) == r.g; }
 static void copyInner(Obj& r) { if (auto* in = innerOf(r.o)) r.inner.assign(in->data, in->data + in->num); else r.inner.clear(); }
 static bool simulating(const Obj& r);
+// A sticker without the part of the thing that it is on: the game draws it at the origin of the world. Versions before 1.2.4 lost the name of that part on the way, and the host's save has it like that.
+static bool stickersLost(UObject* o, UObject* give) {
+    UObject* c = COMP(o, "StickerReceiverComponent"); if (!c) return false; FProperty* q = PROP(c, "StickerStates"); if (!q || !q->c || !q->c->strct) return false;
+    u8* m = &q->at<u8>(c); if (!setCount(m)) return false;
+    static const FProperty* part = prop(q->c->strct, "ParentComponent"); if (!part || ptype(part) != PT::Object) return false;
+    const i32 at = part->offset; bool lost = false;
+    eachSetSlot(m, q->mapLayout[3], [&](u8* e, i32) { auto*& p = *reinterpret_cast<UObject**>(e + q->mapLayout[0] + at); if (!p) { lost = true; if (give) p = give; } }); return lost;
+}
 static Obj* make(UObject* o) {
     auto* r = new Obj; r->o = o; r->idx = o->index; r->serial = ensureSerial(o); r->g = guidOf(o); r->ci = classInfo(o->cls); r->root = rootOf(o); r->seen = g_stamp; r->born = S.now;
     if (r->root) r->last = r->auth = r->anchor = worldXf(r->root); r->body = simulating(*r);
-    fingerprint(*r, r->part); copyInner(*r); g_ptr[o] = r; g_id[r->g] = r; g_all.push_back(r); return r;
+    fingerprint(*r, r->part); copyInner(*r); g_ptr[o] = r; g_id[r->g] = r; g_all.push_back(r); if (stickersLost(o, nullptr)) g_mend.push_back(r->g); return r;
 }
 static void forget(Obj* r) {
     auto a = g_ptr.find(r->o); if (a != g_ptr.end() && a->second == r) g_ptr.erase(a);
     auto b = g_id.find(r->g); if (b != g_id.end() && b->second == r) g_id.erase(b);
     g_all.erase(std::remove(g_all.begin(), g_all.end(), r), g_all.end()); delete r;
 }
+// The game has given the body of a thing that is gone to another one before the scan could notice. The others still have to hear of it (scanList), or they keep a thing that is inside something else here.
+static std::vector<std::pair<FGuid, u8>> g_vanished;
+static void reused(UObject* o) { auto it = g_ptr.find(o); if (it == g_ptr.end()) return; Obj* r = it->second; if (!(r->ci->flags & CF_LocalOnly)) g_vanished.push_back({r->g, r->owner}); forget(r); }
 void reset() {
     for (auto* r : g_all) delete r;
-    g_all.clear(); g_ptr.clear(); g_id.clear(); g_cls.clear(); g_bankSent.clear(); g_changing.clear(); g_queue.clear(); g_queuePos = 0; g_limbo.clear(); g_fix.clear(); g_into.clear(); g_washed.clear(); g_redraw.clear(); g_ready = false; g_cursor = 0; g_bankCursor = 0; g_lastSeq.clear();
+    g_vanished.clear(); g_kept.clear(); g_mend.clear(); g_all.clear(); g_ptr.clear(); g_id.clear(); g_cls.clear(); g_bankSent.clear(); g_changing.clear(); g_queue.clear(); g_queuePos = 0; g_limbo.clear(); g_fix.clear(); g_into.clear(); g_washed.clear(); g_redraw.clear(); g_ready = false; g_cursor = 0; g_bankCursor = 0; g_lastSeq.clear();
 }
 Obj* adopt(UObject* o) {
     if (!o || !G.IO || !isA(o, G.IO) || !guidOf(o).valid()) return nullptr;
     if (Obj* r = get(o)) return r;
-    auto it = g_ptr.find(o); if (it != g_ptr.end()) forget(it->second);
-    Obj* r = make(o); r->news = true; return r;
+    reused(o); Obj* r = make(o); r->news = true; return r;
 }
 // The game may have made an object a moment ago that the next scan has not seen yet, for example a stack that fell apart on both PCs.
 static Obj* known(const FGuid& g) { Obj* r = get(g); if (r && valid(*r)) return r; UObject* o = objByGuid(g); if (!o || !alive(o) || getBool(o, "bVisual")) return r; r = adopt(o); if (r) r->news = false; return r; }
@@ -206,7 +218,9 @@ static void flush(int except = -1, Peer* only = nullptr) {
     put(M_Bank, O.bank, O.nBank); put(M_State, O.state, O.nState); put(M_Spawn, O.spawn, O.nSpawn); put(M_Despawn, O.gone, O.nGone);
     if (m.b.empty()) return; if (only) send(*only, M_Batch, m); else broadcast(M_Batch, m, true, except);
 }
-void flushNow() { for (auto* r : g_all) if (r->news) { scanList(); break; } flush(); }
+// Before the next scan. What has just gone from the world belongs in the same message as what it has gone into: if the host hears of the full workbench first, the bills are in two places for it. It took them off
+// the bench again, and when it heard a moment later that they are gone from the world as well, they were nowhere.
+void flushNow() { if (g_batch) return; scanList(); flush(); }
 static void needBank(const FGuid* ids, i32 count, int depth = 0) {             // states of everything inside, that the other side does not have yet
     if (depth > 6) return;
     for (i32 i = 0; i < count; i++) {
@@ -243,7 +257,7 @@ static u8 flagsOf(const Obj& r) { bool sim = r.puppet || r.owner != S.me ? (r.re
 static void outSpawn(Obj& r) {
     Call c(r.o, "SerializeState"); c.run(); u8* st = static_cast<u8*>(c.ptr("State")); if (!st) return; filterStatusTags(st, false, nullptr);
     if (auto* in = innerOf(r.o)) needBank(in->data, in->num);
-    writeState(O.spawn, st); wXf(O.spawn, r.last); O.spawn.pod(float(r.last.scale.x)); O.spawn.u8_(r.owner); O.spawn.u8_(flagsOf(r));
+    O.spawn.self = r.g; writeState(O.spawn, st); O.spawn.self = {}; wXf(O.spawn, r.last); O.spawn.pod(float(r.last.scale.x)); O.spawn.u8_(r.owner); O.spawn.u8_(flagsOf(r));
     u64 p[P_COUNT]; fingerprint(r, p); O.spawn.pod(whole(p)); O.nSpawn++; g_bankSent.erase(r.g); stats.spawns++;
 }
 static void outGone(const FGuid& g, u8 owner) {
@@ -277,7 +291,7 @@ static void outState(Obj& r, u32 mask, const u64* now, bool forceFull = false) {
         static const struct { u32 parts; const char* type; } E[] = {{(1u << P_Props) | (1u << P_Tags), "InteractiveObjectData_Generic"}, {1u << P_Closed, "InteractiveObjectData_Container"}, {1u << P_Mods, "InteractiveObjectData_Modifier"},
             {~0u, "InteractiveObjectData_Consumable"}, {1u << P_Stickers, "InteractiveObjectData_StickerReceiver"}, {~0u, "InteractiveObjectData_StickerManager"}, {1u << P_Props, "S_ObjectState_UVLamp"}};      // ~0: the game resets these two when a state leaves them out
         FInstancedStruct* e[8]; u32 n = 0; for (auto& x : E) if (mask & x.parts) if (auto* i = entry(st, x.type)) e[n++] = i;
-        w.var(n); for (u32 i = 0; i < n; i++) w.inst(*e[i]);
+        w.var(n); w.self = r.g; for (u32 i = 0; i < n; i++) w.inst(*e[i]); w.self = {};
     }
     O.nState++; r.tSent = S.now; memcpy(r.part, now, sizeof r.part); stats.sentState++;
 }
@@ -312,6 +326,16 @@ static void overrideData(Obj& r, TArr<FInstancedStruct>& data) {
     if (!data.num) return; moveLid(r, data); if (!valid(r)) return; u8* o = reinterpret_cast<u8*>(r.o); std::vector<u64> keep; for (i32 off : r.ci->timerIds) keep.push_back(*reinterpret_cast<u64*>(o + off));
     Call c(r.o, "OverrideData"); if (!c.fn) return; std::swap(*static_cast<TArr<FInstancedStruct>*>(c.ptr("Data")), data); c.setBool("notify", true); c.run();
     for (size_t i = 0; i < keep.size(); i++) *reinterpret_cast<u64*>(o + r.ci->timerIds[i]) = keep[i];
+    if (valid(r) && stickersLost(r.o, nullptr)) g_mend.push_back(r.g);
+}
+static void mendStickers() {                                                    // they go to the thing itself, and the game draws them anew
+    auto v = std::move(g_mend); g_mend.clear();
+    for (auto& g : v) {
+        Obj* r = get(g); if (!r || !valid(*r) || !r->root || r->noMend || !stickersLost(r->o, r->root)) continue; Call c(r->o, "SerializeState"); c.run(); auto* st = static_cast<u8*>(c.ptr("State")); if (!st) continue; auto& d = dataOf(st); TmpState few; auto& f = dataOf(few.b);
+        f.data = static_cast<FInstancedStruct*>(alloc(sizeof(FInstancedStruct) * 3, 16)); memset(f.data, 0, sizeof(FInstancedStruct) * 3); f.max = 3;
+        for (const char* t : {"InteractiveObjectData_StickerReceiver", "InteractiveObjectData_Consumable", "InteractiveObjectData_StickerManager"}) for (i32 i = 0; i < d.num; i++) if (d[i].type && d[i].type->name == name(t)) { std::swap(f.data[f.num++], d[i]); break; }
+        logf("stickers on a %s are back in their place", r->ci->name.c_str()); overrideData(*r, f); if (valid(*r)) r->noMend = stickersLost(r->o, nullptr);
+    }
 }
 static bool stickersGone(TmpState& st) { return !entry(st.b, "InteractiveObjectData_StickerReceiver"); }
 static void clearStickers(Obj& r) { UObject* c = COMP(r.o, "StickerReceiverComponent"); if (!c) return; FProperty* q = PROP(c, "StickerStates"); if (!setCount(&q->at<u8>(c))) return; Call k(c, "RemoveAllStickers"); k.setBool("Update", true); k.run(); }
@@ -362,8 +386,7 @@ static Obj* applySpawn(TmpState& st, const SpawnInfo& i) {
         Call c(G.pool, "GetObjectFromState"); c.setCopy("State", st.b); c.set("Location", i.p); c.set("Rotation", toRot(i.q)); c.run(); UObject* o = c.ret<UObject*>();
         if (!o) { logf("could not create %s", str(reinterpret_cast<FName*>(st.b + SL().cls + 8)[1]).c_str()); return nullptr; }
         if (!(guidOf(o) == g)) { Call k(o, "OverrideUniqueId"); k.set("UniqueID", g); k.run(); }
-        auto it = g_ptr.find(o); if (it != g_ptr.end()) forget(it->second);
-        if (Obj* q = get(g)) forget(q);
+        reused(o); if (Obj* q = get(g)) forget(q);
         r = make(o);
     } else {
         u64 a0[P_COUNT], a1[P_COUNT]; fingerprint(*r, a0);
@@ -424,7 +447,7 @@ static void hDespawn(Peer& from, Reader& r) {
     u64 n = r.var();
     for (u64 k = 0; k < n && !r.bad; k++) {
         FGuid g = r.pod<FGuid>(); bool bank = r.u8_(); u8 owner = r.u8_(); TmpState st; if (bank) readState(r, st.b); if (r.bad) return;
-        if (S.host()) { Obj* e = get(g); if (e && valid(*e) && e->owner != from.id && (e->held || mine(e->o))) { correct(from, g); continue; } }
+        if (S.host()) { Obj* e = get(g); auto k = g_kept.find(g); if (e && valid(*e) && e->owner != from.id && (e->held || mine(e->o) || (k != g_kept.end() && S.now - k->second < 3))) { correct(from, g); continue; } }
         despawn(g, bank); if (bank) { bankStore(st.b); if (u8* s = bankFind(g)) g_bankSent[g] = stateHash(s); }
         if (S.host()) { if (bank) g_limbo[g] = from.id; if (S.peers.size() > 1) outGone(g, owner); }
     }
@@ -481,17 +504,26 @@ static void hState(Peer& from, Reader& r) {
         }
     }
 }
+// Here it still lies in the world, but the client that looks after it has put it into something. That it is gone from the world is told a moment later by versions before 1.2.4. Its state is the one that the client has stored.
+static void putAway(const FGuid& g, u8 client) {
+    Writer w; if (u8* s = bankFind(g)) writeState(w, s); despawn(g, true);
+    if (!w.b.empty()) { TmpState st; Reader r(w.b.data(), w.b.size()); readState(r, st.b); if (!r.bad) bankStore(st.b); if (u8* s = bankFind(g)) g_bankSent[g] = stateHash(s); }
+    if (S.peers.size() > 1) outGone(g, client);
+}
 // Host: what a client has put into something must not be anywhere else as well. Two players may have reached into one pile at the same moment, or the host has poured
 // that pile into another one meanwhile. What somebody else holds keeps what is in it, and what lies about by itself stays. Otherwise the client is right.
 static void noDoubles(Peer& from) {
     if (g_into.empty()) return; scanList();                                     // what our own player has just taken counts too
+    for (auto it = g_kept.begin(); it != g_kept.end();) if (S.now - it->second > 5) it = g_kept.erase(it); else ++it;
     std::unordered_map<FGuid, FGuid, GuidHash> to; for (auto& p : g_into) if (Obj* t = get(p.second)) if (valid(*t)) to[p.first] = p.second; g_into.clear();
-    std::unordered_map<FGuid, std::unordered_set<FGuid, GuidHash>, GuidHash> lost; for (auto& t : to) if (Obj* w = get(t.first)) if (valid(*w)) lost[t.second].insert(t.first);
+    std::unordered_map<FGuid, std::unordered_set<FGuid, GuidHash>, GuidHash> lost; std::vector<FGuid> away;
+    for (auto& t : to) if (Obj* w = get(t.first)) if (valid(*w)) { if (w->owner == from.id && !mine(w->o) && !(t.first == t.second)) away.push_back(t.first); else { lost[t.second].insert(t.first); g_kept[t.first] = S.now; } }
+    for (auto& g : away) putAway(g, from.id);
     for (size_t k = 0; k < g_all.size(); k++) {
         Obj* q = g_all[k]; if ((q->ci->flags & CF_Counter) || !valid(*q)) continue; auto* in = innerOf(q->o); if (!in || !in->num) continue; std::vector<FGuid> twice, rest;
         for (i32 i = 0; i < in->num; i++) { auto it = to.find(in->data[i]); (it != to.end() && !(it->second == q->g) ? twice : rest).push_back(in->data[i]); }
         if (twice.empty()) continue;
-        if (q->held || mine(q->o) || (q->owner != 0 && q->owner != from.id)) for (auto& g : twice) lost[to[g]].insert(g); else { changeInner(*q, rest); touch(*q); }
+        if (mine(q->o) || (q->owner != from.id && (q->held || q->owner != 0))) for (auto& g : twice) lost[to[g]].insert(g); else { changeInner(*q, rest); touch(*q); }
     }
     for (auto& l : lost) {
         Obj* t = get(l.first); auto* in = t && valid(*t) ? innerOf(t->o) : nullptr; if (!in) continue; std::vector<FGuid> rest; for (i32 i = 0; i < in->num; i++) if (!l.second.count(in->data[i])) rest.push_back(in->data[i]);
@@ -682,6 +714,7 @@ static void scanList() {
         forget(r);
     }
     for (auto* f : fresh) g_id[f->g] = f;
+    for (auto& v : g_vanished) if (!get(v.first)) gone.push_back(v); g_vanished.clear();
     if (!talking() || (fresh.empty() && gone.empty())) return;
     // whatever things came out of or went into changes in the same batch
     for (auto* c : g_all) { auto* in = innerOf(c->o); if (in && (in->num != i32(c->inner.size()))) { c->tSent = -1; scanNow(*c); } }
@@ -872,7 +905,7 @@ static void redraw() {
 }
 static void scanNowAll() { scanList(); for (auto* r : g_all) if (S.now - r->tTouch < 3.0 || r->held) scanNow(*r); }
 void tick() {
-    if (!G.ok()) return; double t = now_ms(); scanList();
+    if (!G.ok()) return; double t = now_ms(); scanList(); if (!g_mend.empty()) mendStickers();
     if (talking()) {                                                            // first what there is, then where it is and who has it: whoever does not know a thing yet ignores news about it
         for (size_t i = 0; i < g_all.size(); i++) if (S.now - g_all[i]->tTouch < 3.0 || g_all[i]->held) scanNow(*g_all[i]);
         size_t n = g_all.size(), step = std::min(n, std::max<size_t>(40, n / 6)); for (size_t i = 0; i < step; i++) { if (g_cursor >= g_all.size()) g_cursor = 0; scanNow(*g_all[g_cursor++]); }

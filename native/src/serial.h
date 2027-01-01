@@ -9,6 +9,7 @@ struct FInstancedStruct { UScriptStruct* type = nullptr; u8* mem = nullptr; };
 
 struct Writer {
     std::vector<u8> b;
+    FGuid self{};                                    // the thing whose state this is, if it lies in the world: a part of it that is only known by its name is written as a part of this one
     std::unordered_map<std::string, u32> strs;
     void raw(const void* p, size_t n) { size_t o = b.size(); b.resize(o + n); if (n) memcpy(b.data() + o, p, n); }
     template <class T> void pod(const T& v) { raw(&v, sizeof v); }

@@ -115,6 +115,7 @@ extern "C" __declspec(dllexport) int coop_selftest(lua_State* s) {
     else if (w == "steam") r = steamLoop(l.str());
     else if (w == "steamip") { net::devIp(uint16_t(l.integer())); r = net::steamReady() ? "ok" : "no steam"; }
     else if (w == "connect") r = coop::connectString(true);
+    else if (w == "ask") r = net::askMyself();
     else if (w == "lag") { int a = int(l.integer()), b = int(l.integer()), c = int(l.integer()); net::simulate(a, b, c); r = "ok"; }
     else if (w == "claim" || w == "release") {                                  // as if the local player took it / let it go
         auto* o = reinterpret_cast<UObject*>(l.integer()); bool held = l.boolean(); if (auto* e = coop::objects::adopt(o)) { if (w == "claim") coop::objects::claimLocal(*e, held); else coop::objects::releaseLocal(*e); r = "ok"; } else r = "no record";

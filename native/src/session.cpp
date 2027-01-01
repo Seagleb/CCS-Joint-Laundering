@@ -122,12 +122,12 @@ u32 gameBuild() {
 static void hHello(Peer& p, Reader& r) {
     if (!S.host() || p.st != Phase::Connecting) return;
     u32 magic = r.pod<u32>(), proto = r.pod<u32>(), build = r.pod<u32>(); std::string nm = r.str().substr(0, 40), pw = r.str(), tok = r.str();
-    const char* no = nullptr;
+    const bool mine = p.steam && net::isFriend(p.steam), invited = tok == S.token; const char* no = nullptr; logf("connection from %s", p.name.c_str());       // not earlier: a friend's list of games also knocks, and says nothing
     if (r.bad || magic != 0xC0C4) no = "This is not a co-op session.";
     else if (proto != PROTO) no = "Different mod version. The host has Joint Laundering " CCS_VERSION ". Both players need the same one.";
     else if (build != gameBuild()) no = "Different game version. Let Steam update the game on both PCs.";
-    else if (!S.password.empty() && pw != S.password && tok != S.token) no = "Wrong password.";     // the token is only in invitations then
-    else if (p.steam && !S.allowAnyone && !net::isFriend(p.steam) && tok != S.token) no = "The host only accepts Steam friends or invited players.";
+    else if (!S.password.empty() && pw != S.password && !invited && !mine) no = "Wrong password.";     // it is for joining by address; Steam tells who a friend is
+    else if (p.steam && !S.allowAnyone && !mine && !invited) no = "The host only accepts Steam friends or invited players.";
     else if (names.size() >= size_t(MAX_PLAYERS)) no = "The session is full.";
     if (no) { Writer w; w.str(no); send(p, M_Refuse, w); logf("refused %s: %s", nm.c_str(), no); return; }
     if (p.steam) { std::string sn = net::friendName(p.steam); if (sn != "Player") nm = sn; } if (nm.empty()) nm = "Player";
@@ -217,7 +217,7 @@ void tick(double dt) {
     for (auto& e : ev) {
         if (S.role == Role::None) break;
         if (e.type == NetEvent::Open) {
-            if (S.host()) { Peer p; p.conn = e.conn; p.tOpen = S.now; p.steam = net::steamIdOf(e.conn); u8 id = 1; while (peer(id)) id++; p.id = id; p.name = e.text; S.peers.push_back(p); logf("connection from %s", e.text.c_str()); }
+            if (S.host()) { Peer p; p.conn = e.conn; p.tOpen = S.now; p.steam = net::steamIdOf(e.conn); u8 id = 1; while (peer(id)) id++; p.id = id; p.name = e.text; S.peers.push_back(p); }
             else if (!S.peers.empty() && S.peers[0].conn == e.conn) { Writer w; w.pod(u32(0xC0C4)); w.pod(PROTO); w.pod(gameBuild()); w.str(net::myName()); w.str(g_pendingPw); w.str(g_pendingToken); send(S.peers[0], M_Hello, w); }
         } else if (e.type == NetEvent::Closed) {
             Peer* p = byConn(e.conn); if (!p) continue;

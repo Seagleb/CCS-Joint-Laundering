@@ -8,10 +8,11 @@ struct Row { const char* cls; const char* pst; const char* except; const char* h
 static const Row T[] = {
     {"BP_Washer", "MMM", "AreaInteractionObject=L door=L AffectContent=H Destroy~Packs=H", "", "", ""},      // only the host washes what is inside: the time it started is a time of the host's clock
     {"BP_BigWasher", "HHH", "", "", "", "UpdateCoins UpdateWashingMode UpdateCanisterIndicator RecalculateCoins UpdateInteraction"},
-    {"BP_Dryer", "HHH", "", "", "StartBlowing", ""},
+    {"BP_Dryer", "HHH", "", "", "StartBlowing StopBlowingEarly", ""},      // it hides the money while it blows it about, and shows it again. See showDryer
     {"BP_Furnace", "HMH", "", "", "StartFurnaceCycle StopFurnaceCycle", ""},
     {"BP_Conveyor", "HHH", "", "MoveObjects ProcessObjectExtraction", "", ""},      // its lights: see Belt
-    {"BP_ConveyorComputer BP_Basketball BP_ModifierVolume BP_FurnaceDryerVolume BP_BalloonManager BP_MortarBase BP_UnlockComputer BP_ObjectiveScreen BP_BigLog", "HHH", "", "", "", ""},
+    {"BP_ConveyorComputer BP_Basketball BP_ModifierVolume BP_FurnaceDryerVolume BP_UnlockComputer BP_ObjectiveScreen BP_BigLog", "HHH", "", "", "", ""},
+    {"BP_MortarBase", "HHH", "", "", "", "SetupMortar SetupRocket UpdateIfBrokenState UpdateHintVisibility"}, {"BP_BalloonManager", "HHH", "", "", "", "TubeSetup ScreenSetup UpdateIfBroken UpdatePlaySparks"},      // repaired by one player. See showStory
     {"BP_PneumaticMail", "HHH", "UpdateTravelingCapsule=L", "Run", "Launch", ""},
     {"BP_MoneyPig", "HHH", "", "", "VisulizeGoalAchived", "UpdateCounters"},
     {"BP_StorageSwitcher BP_BaseSwitcher BP_Speaker BP_OldSpeaker BP_SpeakerSnowman BP_RotatingStand BP_CashLamp", "MMM", "", "", "", ""},
@@ -84,11 +85,35 @@ void hMachine(Peer&, Reader& r) {                                              /
     if (buzz) { Call c(o->o, "PlayDeniedSound"); TArr<UObject*> one{&o->o, 1, 1}; if (c.fn) { c.setCopy("Interactive Objects", &one); c.run(); } }      // something wrong was thrown out
 }
 
-void reset() { bench::reset(); carrier::reset(); g_belts.clear(); g_beltT = 0; }
+// The dryer: the money in it shrinks to nothing when it starts and grows again when it slows down (echo). The second one never reached the guests: the dry money was invisible for them until somebody took it.
+// This is for a guest that has missed it, and for what else the game changes only where the machine really runs: its display, and whether it runs fast or gently (that is not saved, so it is not part of the state).
+static std::unordered_map<FGuid, FName, GuidHash> g_modes; static double g_modeT = 0;      // host: what the others know
+template <class F> static void tell(UObject* o, const char* fn, F fill) { Call c(o, fn); if (!c.fn) return; fill(c); tellAll(o, c.fn, c.buf); }
+static void dryerTick() {
+    if (!S.host() || !S.anyLive() || S.now - g_modeT < 0.2) return; g_modeT = S.now;
+    for (size_t i = 0; i < objects::all().size(); i++) {
+        Obj& r = *objects::all()[i]; if (r.ci->name != "BP_Dryer_C" || !objects::valid(r)) continue; const FName mode = ref<FName>(r.o, "DryingMode"); FName& old = g_modes[r.g]; if (old == mode) continue; old = mode;
+        auto* k = static_cast<UClass*>(find("/Script/Engine.KismetSystemLibrary")); UObject *set = k ? k->cdo : nullptr, *knob = ref<UObject*>(r.o, "SM_DryerRotator"); if (!set) return;
+        tell(set, "SetNamePropertyByName", [&](Call& c) { c.set("Object", r.o); c.set("PropertyName", name("DryingMode")); c.set("Value", mode); });
+        tell(set, "SetFloatPropertyByName", [&](Call& c) { c.set("Object", r.o); c.set("PropertyName", name("Duration")); c.set("Value", ref<float>(r.o, "Duration")); });
+        if (knob && alive(knob)) tell(knob, "K2_SetRelativeRotation", [&](Call& c) { c.set("NewRotation", ref<FRotator>(knob, "RelativeRotation")); });
+        for (const char* f : {"UpdateMode", "UpdateTimer"}) tell(r.o, f, [](Call&) {});
+    }
+}
+static void showDryer(UObject* o) {
+    const bool on = getBool(o, "bRunning"); for (const char* f : {"UpdateInteraction", "UpdateHintWidgetVisibility"}) { Call c(o, f); c.run(); }
+    if (UObject* t = ref<UObject*>(o, "TimerWidget"); t && alive(t)) { Call c(t, "SetActive"); c.setBool("bActive", on); c.run(); } if (on) return; { Call c(o, "UpdateTimer"); c.run(); }
+    auto& l = ref<TArr<UObject*>>(o, "BlowingObjects");
+    for (i32 i = 0; i < l.num; i++) if (UObject* v = l[i] && alive(l[i]) ? objects::comp(l[i], "VisualEffectsComponent") : nullptr) {
+        Call t(v, "GetTargetVisualScale"); t.run(); if (!t.fn || t.fn->retOffset == 0xFFFF || t.ret<float>() > 0.99f) continue; Call c(v, "SetVisualScale"); c.set("Scale", 1.f); c.setBool("delayIsOptional", true); c.run();
+    }
+}
+
+void reset() { bench::reset(); carrier::reset(); boards::reset(); g_belts.clear(); g_beltT = 0; g_modes.clear(); g_modeT = 0; }
 void shutdown() { bench::shutdown(); carrier::reset(); if (S.client() && G.ok()) drying(true); }
 void onStart() { bench::onStart(); if (S.client()) drying(false); }
-void tick() { bench::tick(); carrier::tick(); beltTick(); }
-void onPeerLive(Peer& p) { bench::onPeerLive(p); carrier::onPeerLive(p); eachBelt([&](Obj& r) { send(p, M_Machine, beltMsg(r.g, beltOf(r.o))); }); }
+void tick() { bench::tick(); carrier::tick(); beltTick(); dryerTick(); }
+void onPeerLive(Peer& p) { g_modes.clear(); bench::onPeerLive(p); carrier::onPeerLive(p); eachBelt([&](Obj& r) { send(p, M_Machine, beltMsg(r.g, beltOf(r.o))); }); }
 static void showConveyor(UObject* o) {
     bool on = getBool(o, "bActive"); tickOn(o, on); { Call c(o, "UpdateLights"); c.run(); }
     for (auto* k : objects::all()) if (k->ci->name == "BP_ConveyorComputer_C" && objects::valid(*k) && ref<UObject*>(k->o, "Conveyor") == o) {      // the lamp on its screen
@@ -103,13 +128,34 @@ static void showMail(UObject* o) {                                             /
 }
 // Boomboxes: the music plays as long as bIsPlaying is set, but only bAutoPlay is part of the state. Alone they are always the same. Pressing the button turns both round, so two PCs that disagree once would do so for good.
 static void showMusic(UObject* o) { if (prop(o->cls, "bAutoPlay") && prop(o->cls, "bIsPlaying") && getBool(o, "bIsPlaying") != getBool(o, "bAutoPlay")) { Call c(o, "PlayMusic"); c.run(); } }
+static void showScore(UObject* o) {                                            // of the basketball hoop
+    UObject* w = ref<UObject*>(o, "Widget"); if (!w || !alive(w)) return; Call g(w, "GetWidget"); g.run(); UObject* s = g.ret<UObject*>(); if (!s || !alive(s)) return; Call c(s, "UpdateScore"); c.set("Score", ref<i32>(o, "Counter")); c.run();
+}
+// What one player repairs for the story: the game shows it only there, or when it is loaded. The light switch had no handle for the others, and they could not use it. The arrow over it belongs to a quest, and quests run on the host.
+static void showStory(UObject* o, const std::string& n) {
+    auto run = [&](const char* f) { Call c(o, f); if (c.fn) c.run(); };
+    if (Call a(o, "SetArrowVisibility"); a.fn) { a.setBool("NewVisibility", getBool(o, "ArrowVisibility")); a.run(); }
+    if (n == "BP_StorageSwitcher_C") {
+        UObject* h = ref<UObject*>(o, "HandleRoot"); if (h && alive(h) && getBool(h, "bHiddenInGame") && !getBool(o, "IsBroken")) run("FixSwitcher");
+        Call s(o, "SwitchState"); if (!s.fn) return; s.run(); const bool on = getBool(o, "SwitchIsOn"); if (s.getBool("Switch is On") != on) { Call c(o, "PublicSwitchEvent"); c.setBool("On", on); c.setBool("bSilent", false); c.run(); }
+    } else if (n == "BP_BalloonManager_C" && S.client()) {                      // the lever that opens the roof, and the balloon that fills two seconds later
+        UObject *l = ref<UObject*>(o, "GasActivateSwitch"), *b = ref<UObject*>(o, "BalloonActor"); const bool on = getBool(o, "IsTubeActivated");
+        if (l && alive(l) && getBool(l, "bActivated") != on) {
+            { Call c(l, "SetupState"); c.setBool("IsActive", on); c.run(); } setBool(o, "IsTubeActivated", false);
+            Call c(o, "BndEvt__BP_BalloonManager_GasActivateSwitch_K2Node_ComponentBoundEvent_1_OnButtonPushedEvent__DelegateSignature"); if (c.fn) { c.set("Lever", l); c.setBool("bActivated", on); replay(c); } setBool(o, "IsTubeActivated", on);
+        }
+        if (getBool(o, "IsBalloonReady") && b && alive(b) && prop(b->cls, "StaticMeshComponent")) { UObject* m = ref<UObject*>(b, "StaticMeshComponent"); if (!alive(m)) return; UObject* was = ref<UObject*>(m, "StaticMesh"); run("ChangeBalloonModel"); if (alive(m) && ref<UObject*>(m, "StaticMesh") != was) run("StartHotAirFillCycle"); }
+    }
+}
+static void showVacuum(UObject* o) { for (const char* f : {"UpdateMode", "UpdateCapacity", "UpdateAmmo"}) { Call c(o, f); c.run(); } }      // what it sucks in, how much of that fits in, and its screen
 void afterState(Obj& r, u32 mask) {
-    if (mask >> P_Props & 1) { showMusic(r.o); if (!alive(r.o)) return; }
-    if (S.client() && (mask >> P_Props & 1)) { if (r.ci->name == "BP_Conveyor_C") showConveyor(r.o); else if (r.ci->name == "BP_PneumaticMail_C") showMail(r.o); if (!alive(r.o)) return; }
+    const std::string& n = r.ci->name; boards::show(r, mask); if (!alive(r.o)) return;
+    if (mask >> P_Props & 1) { showMusic(r.o); if (n == "BP_VacuumCleaner_C") showVacuum(r.o); else if (n == "BP_StorageSwitcher_C" || n == "BP_BalloonManager_C" || n == "BP_MortarBase_C") showStory(r.o, n); if (!alive(r.o)) return; }
+    if (S.client() && (mask >> P_Props & 1)) { if (n == "BP_Conveyor_C") showConveyor(r.o); else if (n == "BP_PneumaticMail_C") showMail(r.o); else if (n == "BP_Dryer_C") showDryer(r.o); else if (n == "BP_Basketball_C") showScore(r.o); if (!alive(r.o)) return; }
     if (mask >> P_Closed & 1) {                                                // lids: the game only moves them when its own player opens them
         Call c(r.o, "HandleInteraction"); if (!c.fn) return; if (prop(c.fn, "bPlaySound")) c.setBool("bPlaySound", true); if (prop(c.fn, "AnimationSpeed")) c.set("AnimationSpeed", 1.0); c.run();
     }
 }
 bool customInner(Obj& r, const std::vector<FGuid>& next, const std::vector<FGuid>&, const std::vector<FGuid>&) { return bench::customInner(r, next); }
-bool customData(Obj& r, u32, TArr<FInstancedStruct>& data) { return bench::customData(r, data); }
+bool customData(Obj& r, u32, TArr<FInstancedStruct>& data) { return bench::customData(r, data) || boards::customData(r, data); }
 }

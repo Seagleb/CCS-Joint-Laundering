@@ -27,6 +27,7 @@ Rule* ruleOf(UObject* o) { auto* x = rulesOf(o); return x ? &x->r : nullptr; }
 Rule& rule(ClassInfo& i) { return g_rules[i.cls].r; }
 u8 actor() { return g_actor; }
 bool remote() { return g_remote > 0; }
+void replay(Call& c) { g_remote++; c.run(); g_remote--; }
 bool visual(UObject* o) { return G.IO && isA(o, G.IO) && getBool(o, "bVisual"); }     // previews and ghosts belong to one PC
 static Run lookup(const RuleX& x, FName n, Run other) { auto it = x.ex.find(n.key()); return it == x.ex.end() ? other : it->second; }
 
@@ -63,6 +64,7 @@ static void moveButton(UObject* b, UFunction* fn, const void* parms, bool here, 
 // So the host says once more how it is when things are quiet.
 static std::unordered_map<FGuid, double, GuidHash> g_settle;
 static void settle(UObject* self, const RuleX& x) { if (S.host() && x.ex.empty() && x.r.timer == Run::Mirror && G.IO && isA(self, G.IO)) g_settle[guidOf(self)] = S.now + 0.6; }
+void again(const FGuid& g) { if (S.host()) g_settle[g] = S.now + 0.2; }
 static void settled() { for (auto it = g_settle.begin(); it != g_settle.end();) { Obj* r = S.now < it->second ? nullptr : objects::get(it->first); if (S.now >= it->second && (!r || objects::scanNow(*r, 1u << P_Props) || S.now > it->second + 3)) it = g_settle.erase(it); else ++it; } }
 static void hInteract(Peer& from, Reader& r) {
     const u8* begin = r.p; How how = How(r.u8_()); UObject* self = r.obj(); FName fname = r.name(); u8 objs = r.u8_(); if (r.bad) return;

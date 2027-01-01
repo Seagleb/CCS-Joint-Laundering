@@ -54,11 +54,13 @@ struct Rule {
 Rule& rule(ClassInfo& i);                                      // of one class; to be changed inside setupClass / money::setup
 Rule* ruleOf(UObject* o);                                      // of the object or of the actor a component belongs to; null = unknown class
 u8 actor();                                                    // host: the player a handler runs for right now, 0 = the host's own player
+void replay(Call& c);                                          // draw a remote action without sending another press back to the host
 bool remote();                                                 // something another PC asked for is running right now
 void askHost(UObject* self, UFunction* fn, const void* parms); // client: the host runs self.fn(parms)
 void tellAll(UObject* self, UFunction* fn, const void* parms, int except = -1);   // host: every client runs self.fn(parms)
 Writer machineMsg();                                           // start of an M_Machine message that ends in money::hMachine; add your data, then send/broadcast it
 FVector actorEye(FRotator* look = nullptr);                    // host: eyes of actor()
+void again(const FGuid& g);                                    // host: tell everybody the state of this object once more, in a moment
 
 void init();                                                   // once per process: message handlers (M_Interact, M_Machine, M_Call)
 void reset();                                                  // the map changed: every UObject pointer and hook is gone
@@ -99,6 +101,11 @@ namespace carrier {
 void setup(ClassInfo& i); void reset(); void tick(); void onPeerLive(Peer& p);
 void afterHeld(Obj& r, bool on);                               // another player has picked it up / let go of it
 void hMachine(Peer& from, Reader& r);                          // M_Machine messages that start with 4
+}
+// The collection boards: policy_boards.cpp. Called from machines.cpp.
+namespace boards {
+void show(Obj& r, u32 mask); void reset();
+bool customData(Obj& r, TArr<FInstancedStruct>& data);
 }
 // The workbench: policy_bench.cpp. Called from machines.cpp.
 namespace bench {

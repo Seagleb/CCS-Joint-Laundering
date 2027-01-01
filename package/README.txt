@@ -7,7 +7,7 @@ game have nothing to do with it. Made with game version 1.7.5.1419.
 
 WHAT YOU NEED
 - Every player needs their own copy of the game.
-- Everybody needs the same game version and the same version of this mod.
+- Everybody needs the same game version. For all fixes, use the same mod.
   Give your friends this same zip file.
 
 
@@ -23,9 +23,8 @@ By hand: copy everything inside the folder "files" to
   Cash Cleaner Simulator\CashCleanerSimulator\Binaries\Win64
 
 Updating from an older version: the same three steps. Nothing has to be
-removed first. Everybody should update. 1.2.3 can still play together with
-1.2.2, 1.2.1 and 1.2, but then the changes below only work in part. 1.0 and
-1.1 cannot join.
+removed first. 1.2.4 uses the same protocol as 1.2 through 1.2.3. Update
+every PC for all the fixes below. Players on 1.0 or 1.1 cannot join.
 
 To remove the mod, start Uninstall.bat.
 
@@ -41,7 +40,8 @@ main menu. Friends who are hosting are listed there.
 
 Without Steam (same home network, or a VPN):
 - The host switches on "Joining by IP address" before START HOSTING. The
-  panel then shows the address. A password is possible.
+  panel then shows the address. The optional password applies to direct
+  connections. Steam friends can join without it.
 - The others type that address into CO-OP in the main menu.
 - The mod uses TCP port 27488. Windows may ask the host to allow it.
 
@@ -63,6 +63,19 @@ HOW IT WORKS
 - When a guest leaves, the things they carried stay in the workshop.
 - When the host leaves, the session ends for everybody.
 - The pause menu does not stop the game while others are playing.
+
+
+NEW IN 1.2.4
+- A guest could lose bills when putting them on the UV table. The mod now
+  sends both parts of the move together. It cannot restore lost cash.
+- All five collection boards refresh when another player adds an item.
+- The dryer shows finished stacks to guests and updates the dial for them.
+- Labels now carry their attachment point. The mod also tries to restore
+  labels missing from older saves. Only the user sees the placement guide.
+- Other players see repairs to the storage switch, balloon machine and
+  mortar, plus changes to the basketball score and vacuum cleaner display.
+- While CO-OP is open, the list also checks for hosts when Steam leaves
+  their game status blank. Only the joining player needs this change.
 
 
 NEW IN 1.2.3
@@ -130,6 +143,8 @@ IF SOMETHING GOES WRONG
   same version.
 - The game does not start any more after a game update: start Uninstall.bat
   and wait for a new version of the mod.
+- A friend is hosting but is not in your list: give the list a few seconds.
+  Check that the host appears online on Steam or ask for an invitation.
 - Something looks different on two screens: the guest leaves and joins
   again. The host's world is the one that counts.
 - A log of the mod is in the game's folder, in

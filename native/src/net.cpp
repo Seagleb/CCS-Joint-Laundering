@@ -99,7 +99,7 @@ static struct Api {
     int (*sendMsg)(void*, uint32_t, const void*, uint32_t, int, int64_t*); int (*recvMsg)(void*, uint32_t, Msg**, int); void (*release)(Msg*); void (*runCb)(void*); int (*quality)(void*, uint32_t, Quality*, int, void*);
     void (*initRelay)(void*); bool (*setInt)(void*, int, int32_t); uint64_t (*steamId)(void*); const char* (*persona)(void*); const char* (*friendPersona)(void*, uint64_t); int (*relation)(void*, uint64_t);
     bool (*setRp)(void*, const char*, const char*); void (*clearRp)(void*); void (*inviteDlg)(void*, const char*); void (*regCb)(void*, int); int (*friendCount)(void*, int); uint64_t (*friendAt)(void*, int, int); bool (*friendGame)(void*, uint64_t, void*); const char* (*friendRp)(void*, uint64_t, const char*); void (*reqRp)(void*, uint64_t);
-    bool (*invite)(void*, uint64_t, const char*); int (*state)(void*, uint64_t); int (*launch)(void*, char*, int); bool (*overlay)(void*); uint32_t (*listenIp)(void*, const IpAddr*, int, const Opt*); uint32_t (*connectIp)(void*, const IpAddr*, int, const Opt*);
+    bool (*invite)(void*, uint64_t, const char*); int (*state)(void*, uint64_t); int (*launch)(void*, char*, int); bool (*overlay)(void*); uint32_t (*listenIp)(void*, const IpAddr*, int, const Opt*); uint32_t (*connectIp)(void*, const IpAddr*, int, const Opt*); int (*myState)(void*);
 } S;
 static uint32_t g_sListen = 0; static std::vector<StatusChanged> g_status; static std::string g_join;
 static void onStatus(StatusChanged* c) { g_status.push_back(*c); }
@@ -123,7 +123,7 @@ static bool loadApi(HMODULE m) {
     F(inviteDlg, "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialogConnectString") F(regCb, "SteamAPI_RegisterCallback") F(friendCount, "SteamAPI_ISteamFriends_GetFriendCount") F(friendAt, "SteamAPI_ISteamFriends_GetFriendByIndex")
     F(friendGame, "SteamAPI_ISteamFriends_GetFriendGamePlayed") F(friendRp, "SteamAPI_ISteamFriends_GetFriendRichPresence") F(reqRp, "SteamAPI_ISteamFriends_RequestFriendRichPresence")
     F(invite, "SteamAPI_ISteamFriends_InviteUserToGame") F(state, "SteamAPI_ISteamFriends_GetFriendPersonaState") F(launch, "SteamAPI_ISteamApps_GetLaunchCommandLine") F(overlay, "SteamAPI_ISteamUtils_IsOverlayEnabled")
-    F(listenIp, "SteamAPI_ISteamNetworkingSockets_CreateListenSocketIP") F(connectIp, "SteamAPI_ISteamNetworkingSockets_ConnectByIPAddress")
+    F(listenIp, "SteamAPI_ISteamNetworkingSockets_CreateListenSocketIP") F(connectIp, "SteamAPI_ISteamNetworkingSockets_ConnectByIPAddress") F(myState, "SteamAPI_ISteamFriends_GetPersonaState")
 #undef F
     return ok;
 }
@@ -154,7 +154,7 @@ bool listenSteam(std::string& err) {
     if (!g_sListen) { err = "Steam refused to open a session"; return false; } return true;
 }
 uint32_t connectSteam(uint64_t id, std::string& err) {
-    if (!steamReady()) { err = "Steam is not available"; return 0; }
+    if (!steamReady()) { err = "Steam is not available"; return 0; } askStop();
     Identity to{}; to.type = 16; to.size = 8; to.id = id; Opt o{201, 5, {}}; o.p = reinterpret_cast<void*>(&onStatus);
     IpAddr ip = loopback(false); uint32_t h = g_devIp ? S.connectIp(S.sock, &ip, 1, &o) : S.connectP2P(S.sock, &to, 7, 1, &o); if (!h) { err = "Steam could not start the connection"; return 0; }
     uint32_t n = g_next++; Conn& c = g_c[n]; c.steam = true; c.h = h; c.sid = id; c.who = friendName(id); return n;
@@ -226,13 +226,60 @@ std::string takeJoinRequest() {
     if (first) { first = false; char b[512] = ""; if (S.apps) S.launch(S.apps, b, sizeof b); b[511] = 0; std::string l = std::string(b) + " " + GetCommandLineA(); size_t p = l.find("+ccscoop "); if (p != std::string::npos && g_join.empty()) { g_join = l.substr(p); logf("steam: started with %s", g_join.c_str()); } }
     std::string s; std::swap(s, g_join); return s;
 }
-std::vector<Friend> friends() {
-    std::vector<Friend> r; if (!steamReady()) return r; int n = S.friendCount(S.fr, 4);
+// ---- who is hosting? Steam's note about it ("ccscoop") does not always arrive: in real sessions the list stayed empty while invitations worked. Steam says nothing about people who hide what they play, for example.
+// So the panel also asks the friends' games, with the same kind of connection that joining uses. Only a game that is hosting takes it, all others stay silent, and so does Steam. It is closed again at once and carries nothing.
+struct Ask { uint32_t h = 0; ULONGLONG t0 = 0, next = 0, note = 0; bool here = false, done = false, yes = false; };      // here: Steam shows them in this game
+static std::unordered_map<uint64_t, Ask> g_ask;
+static void noStatus(StatusChanged*) {}                                       // without one of our own, Steam reports these connections to the game
+static uint32_t askOne(uint64_t id) {
+    Identity to{}; to.type = 16; to.size = 8; to.id = id; Opt o[2] = {{201, 5, {}}, {104, 1, {}}}; o[0].p = reinterpret_cast<void*>(&noStatus); o[1].i = 0; IpAddr ip = loopback(false);      // 104 = P2P_Transport_ICE_Enable, 0: only over Steam's relays, so that nobody's IP address is told
+    return g_devIp ? S.connectIp(S.sock, &ip, 1, o) : S.connectP2P(S.sock, &to, 7, 2, o);
+}
+static void hangUp(Ask& a) { if (a.h) S.closeConn(S.sock, a.h, 0, nullptr, false); a.h = 0; }
+void askStop() { if (g_ask.empty()) return; for (auto& k : g_ask) hangUp(k.second); g_ask.clear(); }
+bool asking() { for (auto& k : g_ask) if (!k.second.done) return true; return false; }
+bool askPump() {
+    bool news = false; int open = 0; const ULONGLONG now = GetTickCount64(); if (!S.sock || g_ask.empty()) return false; S.runCb(S.sock);
+    for (auto& k : g_ask) if (Ask& a = k.second; a.h) {
+        Quality q{}; const int st = S.quality(S.sock, a.h, &q, 0, nullptr) == 1 ? q.state : 5; const bool yes = st == 2 || st == 3;       // finding route: the host has taken it, connected
+        if (st == 1 && now - a.t0 < (a.here ? 6000u : 4000u)) { open++; continue; }
+        hangUp(a); news |= !a.done || a.yes != yes; a.done = true; a.yes = yes; a.next = now + (yes ? 12000 : a.here || g_ask.size() <= 16 ? 1000 : 20000);
+    }
+    // Check everyone once before retrying. Iterating a fixed hash order can starve the end of a long friends list.
+    if (open >= 16) return news;
+    std::vector<uint64_t> due;
+    for (auto& [id, a] : g_ask) if (!a.h && now >= a.next) due.push_back(id);
+    std::sort(due.begin(), due.end(), [](uint64_t x, uint64_t y) {
+        const Ask& a = g_ask.at(x); const Ask& b = g_ask.at(y);
+        return a.next != b.next ? a.next < b.next : a.here && !b.here;
+    });
+    for (uint64_t id : due) {
+        if (open >= 16) break;
+        Ask& a = g_ask.at(id);
+        if ((a.h = askOne(id))) { a.t0 = now; open++; } else { news |= !a.done || a.yes; a.done = true; a.yes = false; a.next = now + 5000; }
+    }
+    return news;
+}
+std::string askMyself() {                                                        // development: the real call, to this very game. Without a session Steam gives no connection
+    if (!steamReady()) return "no steam"; const uint16_t dev = g_devIp; g_devIp = 0; const uint32_t h = askOne(mySteamId()); g_devIp = dev; if (!h) return "no connection"; Quality q{}; const int r = S.quality(S.sock, h, &q, 0, nullptr); S.closeConn(S.sock, h, 0, nullptr, false); return "result " + std::to_string(r) + " state " + std::to_string(q.state);
+}
+bool shownOffline() { if (!steamReady()) return false; const int s = S.myState(S.fr); return s == 0 || s == 7; }            // 7 = invisible
+std::vector<Friend> friends(bool ask) {
+    std::vector<Friend> r; if (!steamReady()) return r; int n = S.friendCount(S.fr, 4), byNote = 0, answered = 0, hidden = 0, idle = 0; std::unordered_map<uint64_t, bool> want; const ULONGLONG now = GetTickCount64();
     for (int i = 0; i < n; i++) {
-        uint64_t id = S.friendAt(S.fr, i, 4); if (!S.state(S.fr, id)) continue; Friend f{id, friendName(id), "", F_Online};
+        uint64_t id = S.friendAt(S.fr, i, 4); if (!S.state(S.fr, id)) continue; Friend f{id, friendName(id), "", F_Online, false};
         struct { uint64_t game; uint32_t ip; uint16_t p1, p2; uint64_t lobby; } g{};
-        if (S.friendGame(S.fr, id, &g) && (g.game & 0xFFFFFF) == 2488370) { f.state = F_InGame; const char* c = S.friendRp(S.fr, id, "ccscoop"); if (c && *c) { f.connect = c; f.state = F_Hosting; } else S.reqRp(S.fr, id); }
+        const bool shown = S.friendGame(S.fr, id, &g), here = shown && (g.game & 0xFFFFFF) == 2488370;
+        if (here) { f.state = F_InGame; const char* c = S.friendRp(S.fr, id, "ccscoop"); if (c && *c) { f.connect = c; f.state = F_Hosting; byNote++; } }
+        if (ask && f.state != F_Hosting && (here || !shown) && !testCopy()) want[id] = here;          // not those who are in another game. Test copies leave the owner's friends alone
         r.push_back(std::move(f));
+    }
+    if (ask && g_devIp) { want[mySteamId()] = false; r.push_back({mySteamId(), myName(), "", F_Online, false}); }      // tests: both copies run on one account, so it is its own friend
+    if (ask) {
+        for (auto it = g_ask.begin(); it != g_ask.end();) if (want.count(it->first)) ++it; else { hangUp(it->second); it = g_ask.erase(it); }
+        for (auto& w : want) { Ask& a = g_ask[w.first]; a.here = w.second; if (a.here && now >= a.note) { a.note = now + 30000; S.reqRp(S.fr, w.first); } }      // Steam answers that only now and then
+        for (auto& f : r) if (auto it = g_ask.find(f.id); it != g_ask.end()) { const Ask& a = it->second; f.asked = a.done; if (a.yes) { f.state = F_Hosting; f.connect = "+ccscoop " + std::to_string(f.id); answered++; hidden += !a.here; } else idle += a.here; }
+        static int last = -1; const int sum = byNote * 1000000 + answered * 10000 + hidden * 100 + idle; if (!asking() && sum != last) { last = sum; logf("friends: %d host by Steam's note, %d have answered (%d of them without a game in Steam), %d are in the game and do not host", byNote, answered, hidden, idle); }
     }
     std::sort(r.begin(), r.end(), [](const Friend& a, const Friend& b) { return a.state != b.state ? a.state > b.state : _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
     return r;

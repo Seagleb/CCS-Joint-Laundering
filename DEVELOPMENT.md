@@ -1,6 +1,6 @@
 # Joint Laundering: development notes
 
-State, 2027-01-01: version 1.2.3 (build 080704) is released. The only change since 1.2.2: `coop.log` leaves out IP addresses and Steam IDs, see "The log" below. It connects to 1.2.2, 1.2.1 and 1.2, but not to 1.1. Game version 1.7.5.1419. What players read is [package/README.txt](package/README.txt). Until 2026-12-30 the mod was called Cash Cleaner Co-op; its folder in the game (`CashCleanerCoop`) and its DLL keep the old name, so that installing replaces an older copy.
+Version 1.2.4 targets game version 1.7.5.1419 and keeps protocol 120 from 1.2 through 1.2.3. Update all players for the full set of fixes. What players read is [package/README.txt](package/README.txt). Until 2026-12-30 the mod was called Cash Cleaner Co-op; its folder in the game (`CashCleanerCoop`) and its DLL keep the old name, so that installing replaces an older copy.
 
 ## Folders
 | Path | What |
@@ -63,6 +63,7 @@ For a new version change `CCS_VERSION` in `native/src/session.h`. The numbers fo
 - **Phone** (`progress_phone.cpp`): the host's phone gets the notifications and calls, and tells the others. A guest's own ones are blocked. With every notification goes whether it has to wait on the host (a call, the banner of a finished quest); then it waits here too. What came while somebody was still loading is handed over when they are in (`T_Missed`, the last 20).
 - **Joining** (`session.cpp`, `loadworld.cpp`): the host has the game collect its present world (`GetSaveStates` with `recollect`), writes slot 91, the guest loads it as slot 90, both files are deleted again. The players' own slots 1 to 3 are never used.
 - **Transport** (`net.cpp`): Steam's `ISteamNetworkingSockets` (P2P) and plain TCP, port 27488.
+- **Friends who are hosting** (`friends`, `askPump` in `net.cpp`). A host leaves a note with Steam (rich presence, key `ccscoop`) that friends in the same game can read. Up to 1.2.3 the list relied on it alone, and in real sessions it stayed empty while invitations worked. The game does not touch the note; why it does not arrive is not known. Steam tells nothing about people who hide what they play, for example. So while the panel is open it also asks every online friend who is in this game, or whom Steam shows without a game: with a connection to the channel on which hosts listen. Only a game that is hosting takes it, also with an older version of the mod. Steam ignores it everywhere else, so silence means "not hosting". It goes over Steam's relays only, so that nobody's IP address is told, carries nothing and is closed at once. The host logs a connection only after its first message. Friends who are shown as offline are not asked, and a host whom Steam shows as offline gets a hint in the panel. The guest's log says in numbers where the answers came from (`friends: ...`). A password is for joining by address; friends do not need it.
 - **The log** (`logf` in `ue.cpp`) goes to `coop.log`, which every start of the game begins anew. Players attach it to public bug reports, so each line passes a filter that takes out IP addresses, addresses somebody typed (`keepOutOfLog`), Steam IDs and invitations. The players' names stay in, they tell who did what. Up to 1.2.2 everything was written as it came.
 - **Guests** cannot earn achievements or change Steam statistics in somebody else's game (`guest.cpp`).
 
@@ -98,10 +99,17 @@ For a new version change `CCS_VERSION` in `native/src/session.h`. The numbers fo
 - `r.Shadow…` saw-teeth where a shadow falls on the same piece come from the game's shadow maps, not from the model.
 - UE4SS takes a folder called `dlls` in a mod for a C++ mod. Ours is called `native`.
 
+## Workshop fixes in 1.2.4
+- `objects::flushNow` scans for removals before sending a workbench update. A guest could otherwise report the same bill on the bench and on the floor in separate batches and lose it. The host also handles older guests who send those changes separately.
+- `policy_boards.cpp` redraws five compendiums, registers their contents and merges concurrent additions on the host. The banknote board counts the stored bills and replaces stale visual copies.
+- The dryer mirrors both ends of its animation and sends its unsaved mode separately. A guest replays the balloon lever locally so a refresh cannot send a second press to the host.
+- `StickerState` stores the component name outside reflection. The serializer checks the layout and uses the existing component reference format. For older labels with no attachment, the mod tries the object's root. Remote label tools suppress the placement guide.
+
 ## What was tested
+- **1.2.4** compiled from a clean set of translation units. The installer passed clean installation, upgrade, removal and conflict checks. An offline test with 204 simulated Steam friends checked discovery and connection cleanup. A separate test checked sticker component names through the serializer, including an absent name, a repeated name and a truncated message. An earlier build found and joined a 1.2.3 host on one PC. The final build still needs a co-op session to check the workshop fixes and compatibility in play.
 - **Over Steam:** 1.0, 1.1 and 1.2 by two players, about 40 minutes in all, each time in a new game; 1.2.1 by up to three players, one and a half hours. Each version fixes what turned up in the session before.
 - **With two copies on one PC:** 1.2.3: its log, the installer and joining, also together with 1.2.2. The rest of it is 1.2.2, which had short tests of its fixes, of the installer and of joining, also together with 1.2.1 and 1.2. That was: boomboxes (also with 60 ms delay and 2 % loss, and in a second session), light switches, 80 presses by both players within a moment, guest and host swapped and coming again without restarting the game, the menus at 15 screen sizes. Single machines and tools were mostly tried on older builds.
-- **Never:** more than three players, the endings of the story, sessions longer than that.
+- **Never:** the list of hosting friends between two real Steam accounts (with two copies on one PC the account is its own friend), more than three players, the endings of the story, sessions longer than that.
 - **Only read or seen, not tried:** outlines with the scanner and shelf drawers, pneumatic mail, money pig, mortar, lift, sticker remover and sticker gun by hand.
 
 ## Known and left as it is

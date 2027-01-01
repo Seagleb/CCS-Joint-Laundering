@@ -6,7 +6,7 @@ UObject* (*g_guidToObj)(const FGuid&) = nullptr;
 
 // ---- per-struct facts
 enum class Kind : u8 { Props, Raw, Inst, Opaque };
-struct SInfo { Kind k; std::vector<const FProperty*> props; bool tags = false; };
+struct SInfo { Kind k; std::vector<const FProperty*> props; bool tags = false; const FProperty* part = nullptr; };      // part: see partName
 static std::unordered_map<const UStruct*, SInfo> g_info;
 static bool numeric(PT t) { return t >= PT::I8 && t <= PT::F64; }
 static const SInfo& info(const UStruct* s) {
@@ -28,12 +28,17 @@ static const SInfo& info(const UStruct* s) {
         if (r.props.empty()) r.k = Kind::Opaque;
         else if (raw && covered == s->size) r.k = Kind::Raw;
     }
+    if (n == "StickerState" && s->size == 0x90) { const FProperty *a = prop(s, "ParentComponent"), *b = prop(s, "stickerTag"); if (a && b && a->offset == 8 && b->offset == 0x20) r.part = a; }
     if (r.k == Kind::Opaque && s->size > 1) logf("serializer: struct %s has no reflected fields, skipped", n.c_str());
     return g_info.emplace(s, std::move(r)).first->second;
 }
 static bool rawElem(const FProperty* p) {
     PT t = ptype(p); return numeric(t) || t == PT::Enum || (t == PT::Bool && p->b.fieldMask == 0xFF) || (t == PT::Struct && info(p->strct).k == Kind::Raw);
 }
+
+// A sticker on a thing knows the part of the thing that it is on. In a state that reference is empty, and the name of the part stands right behind it, in a member that reflection does not show. The game looks for
+// the part when it loads the state; if there is no name, it draws the sticker at the origin of the world. So the name travels in place of the reference.
+static RawArray& partName(const FProperty* p, const void* v) { return *reinterpret_cast<RawArray*>(const_cast<u8*>(static_cast<const u8*>(v)) + p->offset + 8); }
 
 struct SoftPtr { i32 wi, ws; FName pkg, asset; RawArray sub; };
 struct WeakPtr { i32 idx, serial; };
@@ -120,7 +125,7 @@ void Writer::strct(const UStruct* s, const void* v) {
     case Kind::Raw: raw(v, s->size); break;
     case Kind::Inst: inst(*static_cast<const FInstancedStruct*>(v)); break;
     case Kind::Opaque: break;
-    case Kind::Props: for (auto* p : n.props) prop(p, v); break;
+    case Kind::Props: for (auto* p : n.props) if (p == n.part && !*reinterpret_cast<UObject* const*>(static_cast<const u8*>(v) + p->offset) && partName(p, v).num > 1) { u8_(3); pod(self); sym(utf8(partName(p, v))); } else prop(p, v); break;
     }
 }
 void Writer::prop(const FProperty* p, const void* c) {
@@ -183,7 +188,9 @@ void Reader::strct(const UStruct* s, void* v) {
     case Kind::Raw: raw(v, s->size); break;
     case Kind::Inst: inst(*static_cast<FInstancedStruct*>(v)); break;
     case Kind::Opaque: break;
-    case Kind::Props: for (auto* p : n.props) { prop(p, v); if (bad) return; } break;
+    case Kind::Props: for (auto* p : n.props) {
+        if (p != n.part) prop(p, v); else { const u8 k = u8_(); if (k == 2 || k == 3) pod<FGuid>(); if (k == 1 || k == 3) { const std::string& t = sym(); if (k == 3 && !bad) setFString(partName(p, v), t); } if (k > 3) bad = true; }
+        if (bad) return; } break;
     }
 }
 void Reader::prop(const FProperty* p, void* c) {

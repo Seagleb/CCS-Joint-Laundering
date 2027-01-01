@@ -19,7 +19,7 @@ struct V2 { double x = 0, y = 0; };
 
 static Ref g_root, g_canvas, g_open, g_panel, g_body, g_status, g_toasts, g_lists[2], g_ip, g_pw;
 static std::vector<Button> g_buttons; static std::vector<Toast> g_toastList;
-static std::string g_sig, g_listSig[2], g_ipText = "", g_pwText = "", g_error; static bool g_shown = false, g_direct = false; static int g_menu = 0;   // g_menu: 1 main menu, 2 pause menu
+static std::string g_sig, g_empty, g_listSig[2], g_ipText = "", g_pwText = "", g_error; static bool g_shown = false, g_direct = false; static int g_menu = 0;   // g_menu: 1 main menu, 2 pause menu
 static V2 g_placed;                                                          // the screen for which the button was placed
 static double g_tMenu = 0, g_tList = 0, g_tBuild = 0; static std::vector<net::Friend> g_friends; static std::unordered_map<std::string, double> g_invited;
 
@@ -107,15 +107,16 @@ static void fillPlayers() {
     for (int id : ids) { UObject* r = line(g_lists[0].o); add(r, text(names[id].name, 15), {}, 1, 2); add(r, text(info(id), 12, GREY, false), {12, 2, 0, 0}, 1, 2, 1); if (S.host() && id) button(r, "REMOVE", A_Kick, std::to_string(id), false, 11); }
 }
 static void fillFriends() {                                                     // hosting: everybody online can be invited; otherwise: games to join
-    if (!g_lists[1].ok()) return; if (S.now - g_tList > 3) { g_tList = S.now; g_friends = net::friends(); } bool inviting = S.host(); std::string sig = inviting ? "i" : "j";
-    for (auto& f : g_friends) if (inviting || f.state == net::F_Hosting) { bool fresh = g_invited.count(std::to_string(f.id)) && S.now - g_invited[std::to_string(f.id)] < 20; sig += std::to_string(f.id) + f.name + char('0' + f.state) + (fresh ? "x" : "") + "|"; }
+    if (!g_lists[1].ok()) return; const bool inviting = S.host(); if (!inviting && net::askPump()) g_tList = 0; if (S.now - g_tList > 3) { g_tList = S.now; g_friends = net::friends(!inviting); } const bool looking = !inviting && net::asking(); std::string sig = inviting ? "i" : looking ? "l" : "j";
+    for (auto& f : g_friends) if (inviting || f.state != net::F_Online) { bool fresh = g_invited.count(std::to_string(f.id)) && S.now - g_invited[std::to_string(f.id)] < 20; sig += std::to_string(f.id) + f.name + char('0' + f.state) + (fresh ? "x" : "") + (f.asked ? "a" : "") + "|"; }
     if (!net::steamReady()) sig += "nosteam"; if (sig == g_listSig[1]) return; g_listSig[1] = sig; clear(g_lists[1].o); forgetButtons(inviting ? A_Invite : A_Join); int n = 0;
     for (auto& f : g_friends) {
-        if (!inviting && f.state != net::F_Hosting) continue; std::string id = std::to_string(f.id); UObject* r = line(g_lists[1].o); n++;
-        add(r, text(f.name, 15), {}, 1, 2); add(r, text(f.state == net::F_Hosting ? "hosting a game" : f.state == net::F_InGame ? "playing Cash Cleaner Simulator" : "online", 12, f.state == net::F_Online ? GREY : CYAN, false), {12, 2, 0, 0}, 1, 2, 1);
-        if (!inviting) button(r, "JOIN", A_Join, id); else if (g_invited.count(id) && S.now - g_invited[id] < 20) add(r, text("invited", 12, CYAN, false), {8, 4, 8, 4}, 3, 2); else button(r, "INVITE", A_Invite, id, f.state != net::F_Online);
+        if (!inviting && f.state == net::F_Online) continue; std::string id = std::to_string(f.id); UObject* r = line(g_lists[1].o); n++; const bool idle = !inviting && f.state == net::F_InGame && f.asked;
+        add(r, text(f.name, 15), {}, 1, 2); add(r, text(f.state == net::F_Hosting ? "hosting a game" : idle ? "playing, but not hosting" : f.state == net::F_InGame ? "playing Cash Cleaner Simulator" : "online", 12, f.state == net::F_Online || idle ? GREY : CYAN, false), {12, 2, 0, 0}, 1, 2, 1);
+        if (!inviting) { if (f.state == net::F_Hosting) button(r, "JOIN", A_Join, id); } else if (g_invited.count(id) && S.now - g_invited[id] < 20) add(r, text("invited", 12, CYAN, false), {8, 4, 8, 4}, 3, 2); else button(r, "INVITE", A_Invite, id, f.state != net::F_Online);
     }
-    if (!n) para(g_lists[1].o, !net::steamReady() ? "Steam is not available. Friends on the same network can still join by address." : inviting ? "None of your Steam friends is online right now." : "None of your Steam friends is hosting right now. If a friend invites you, click \"Play game\" in the Steam chat.");
+    g_empty = n ? "" : !net::steamReady() ? "Steam is not available. Friends on the same network can still join by address." : inviting ? "None of your Steam friends is online right now." : looking ? "Looking for friends who are hosting..." : "None of your Steam friends is hosting right now. Friends who are shown as offline on Steam do not appear here. If a friend invites you, click \"Play game\" in the Steam chat.";
+    if (!n) para(g_lists[1].o, g_empty);
 }
 static UObject* scroll(UObject* parent, float maxHeight) {
     UObject *box = make("/Script/UMG.SizeBox"), *sc = make("/Script/UMG.ScrollBox"); if (!box || !sc) return nullptr; { Call c(box, "SetMaxDesiredHeight"); c.set("InMaxDesiredHeight", maxHeight); c.run(); } add(box, sc); add(parent, box); return sc;
@@ -125,7 +126,7 @@ static std::string localAddresses();
 // ---- the panel
 static int mode() { return S.role == Role::Host ? 3 : S.client() ? (S.phase == Phase::Live ? 4 : 5) : S.inGame ? 2 : 1; }          // 1 menu, 2 in the game alone, 3 hosting, 4 guest, 5 joining
 static void fillBody() {
-    std::string sig = std::to_string(mode()) + (S.allowAnyone ? "a" : "") + (g_direct ? "d" : "") + (net::steamReady() ? "s" : "") + g_error; if (sig == g_sig || !g_body.ok()) return;
+    std::string sig = std::to_string(mode()) + (S.allowAnyone ? "a" : "") + (g_direct ? "d" : "") + (net::steamReady() ? "s" : "") + (S.host() && net::shownOffline() ? "o" : "") + g_error; if (sig == g_sig || !g_body.ok()) return;
     if (g_ip.ok()) g_ipText = getText(g_ip.o); if (g_pw.ok()) g_pwText = getText(g_pw.o); g_ip = g_pw = g_lists[0] = g_lists[1] = Ref(); g_listSig[0] = g_listSig[1] = ""; g_sig = sig;
     UObject* b = g_body.o; clear(b); g_buttons.erase(std::remove_if(g_buttons.begin(), g_buttons.end(), [](const Button& k) { return k.act != A_Open && k.act != A_Close; }), g_buttons.end());
     if (!g_error.empty()) para(b, g_error, LIGHT);
@@ -142,6 +143,7 @@ static void fillBody() {
         r = line(b, {0, 14, 0, 0}); button(r, "START HOSTING", A_Host, "", true, 17, {0, 4, 0, 0});
     } else if (m == 3) {
         heading(b, "PLAYERS"); g_lists[0] = scroll(b, 170); heading(b, "INVITE FRIENDS"); g_lists[1] = scroll(b, 200);
+        if (net::shownOffline()) para(b, "Steam shows you as offline, so your friends do not find this game in their list. Invite them, or set your Steam status to Online.", LIGHT);
         if (g_direct) para(b, "Join by address: " + localAddresses());
         UObject* r = line(b, {0, 14, 0, 0}); button(r, "STOP HOSTING", A_Stop, "", true, 14, {0, 0, 0, 0}); if (net::overlayEnabled()) button(r, "STEAM INVITE WINDOW", A_SteamWindow, "", false, 14);
     } else if (m == 4) { heading(b, "PLAYERS"); g_lists[0] = scroll(b, 260); para(b, "This is the host's game. Nothing is written to your own saves."); UObject* r = line(b, {0, 14, 0, 0}); button(r, "LEAVE", A_Stop, "", true, 14, {0, 0, 0, 0}); }
@@ -242,7 +244,7 @@ static void pumpToasts() {
     }
 }
 
-void reset() { g_root = g_canvas = g_open = g_panel = g_body = g_status = g_toasts = g_lists[0] = g_lists[1] = g_ip = g_pw = Ref(); g_buttons.clear(); g_toastList.clear(); g_menu = 0; g_shown = false; g_sig.clear(); }
+void reset() { net::askStop(); g_root = g_canvas = g_open = g_panel = g_body = g_status = g_toasts = g_lists[0] = g_lists[1] = g_ip = g_pw = Ref(); g_buttons.clear(); g_toastList.clear(); g_menu = 0; g_shown = false; g_sig.clear(); }
 void shutdown() { if (g_root.ok()) { Call c(g_root.o, "RemoveFromParent"); c.run(); } reset(); }
 void tick() {
     if (!G.engine || !G.world || !(S.inGame || loadworld::atMenu())) return;
@@ -253,13 +255,15 @@ void tick() {
         static bool told = false; if (!S.client() || S.phase == Phase::Live) told = false; else if (!told && g_menu == 1) { told = true; openPanel(true); }       // joining by invitation: show how far it is
         if (g_menu) { openButton(); if (g_open.ok()) placeOpen(); show(g_open.o, g_shown ? V_Collapsed : V_SelfGhost); } else if (g_open.ok()) show(g_open.o, V_Collapsed);
         if (g_shown) { fillBody(); if (g_lists[0].ok()) fillPlayers(); if (g_lists[1].ok()) fillFriends(); static std::string last; std::string st = S.role == Role::None ? (S.status.empty() ? "" : S.status) : S.status; if (st != last || g_sig.empty()) { last = st; setText(g_status.o, st); } }
+        if (!g_shown || S.host() || !g_lists[1].ok()) net::askStop();
     }
     if (g_menu) pollClicks(); pumpToasts();
 }
-std::string debug(const std::string& cmd, const std::string& arg) {             // tests: "list", "click" <label>[/arg][#n], "text" ip=<text> or pw=<text>, "toast" <text>
+std::string debug(const std::string& cmd, const std::string& arg) {             // tests: "list", "friends", "click" <label>[/arg][#n], "text" ip=<text> or pw=<text>, "toast" <text>
     std::string r; if (cmd == "toast") { notice(arg); return "ok"; }
     if (cmd == "text") { UObject* f = arg.rfind("ip=", 0) == 0 && g_ip.ok() ? g_ip.o : arg.rfind("pw=", 0) == 0 && g_pw.ok() ? g_pw.o : nullptr; if (!f) return "no such field"; setText(f, arg.substr(3)); return getText(f); }
     if (cmd == "click") { size_t h = arg.rfind('#'); int nth = h == std::string::npos ? 1 : atoi(arg.c_str() + h + 1); std::string l = arg.substr(0, h); for (auto& b : g_buttons) if ((b.label == l || b.label + "/" + b.arg == l) && --nth == 0) { Act a = b.act; std::string x = b.arg; act(a, x); g_tMenu = 0; return "clicked"; } return "no such button"; }
+    if (cmd == "friends") { for (auto& f : g_friends) if (S.host() || f.state != net::F_Online) r += std::to_string(f.state) + (f.asked ? " asked " : " ") + f.name + "\n"; return r + "empty: " + g_empty; }
     r = "menu " + std::to_string(g_menu) + " panel " + std::to_string(g_shown) + " status " + S.status + "\n"; for (auto& b : g_buttons) r += b.label + (b.arg.empty() ? "" : "/" + b.arg) + "\n"; return r;
 }
 }

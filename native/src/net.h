@@ -34,7 +34,11 @@ bool invite(uint64_t id, const std::string& connectString);     // chat invitati
 bool overlayEnabled();
 std::string takeJoinRequest();                                  // connect string from "Join game" in Steam or from the command line Steam started us with, or empty
 enum FriendState { F_Online, F_InGame, F_Hosting };
-struct Friend { uint64_t id; std::string name; std::string connect; int state; };
-std::vector<Friend> friends();                                  // everyone who is online: hosts first, then players of this game
+struct Friend { uint64_t id; std::string name; std::string connect; int state; bool asked; };
+std::vector<Friend> friends(bool ask = false);                  // everyone who is online: hosts first, then players of this game. With ask the friends' games are asked too whether they host (asked: there was time for an answer)
+bool askPump();                                                 // while the list is on the screen, a few times a second: true if there is an answer
+bool asking();                                                  // somebody has not had the time to answer yet
+void askStop(); std::string askMyself();
+bool shownOffline();                                            // friends see me as offline, so nobody finds my game
 bool devIpOn(); void devIp(uint16_t port);                                      // development: Steam sockets over plain UDP on this PC instead of peer-to-peer (two copies share one account)
 }

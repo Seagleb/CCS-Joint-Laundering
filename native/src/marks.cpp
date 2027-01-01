@@ -15,7 +15,7 @@ static std::unordered_map<FGuid, FGuid, GuidHash> g_here, g_host;               
 static Ids g_known, g_waiting, g_gone;                                         // ours: everybody has them / the host has not told its id yet / removed again before that
 static i32 g_count = -1; static double g_next = 0;
 
-static UObject* sub() { static UObject* o = nullptr; static i32 idx = -1; if (!o || !alive(o, idx)) { o = instanceOf(static_cast<UClass*>(find("/Script/CashCleanerSim.StickerSubsystem")), nullptr); idx = o ? o->index : -1; } return o; }
+static UObject* sub() { static UObject *o = nullptr, *w = nullptr; static i32 idx = -1; if (!o || w != G.world || !alive(o, idx)) { o = instanceOf(static_cast<UClass*>(find("/Script/CashCleanerSim.StickerSubsystem")), w = G.world); idx = o ? o->index : -1; } return o; }
 static u8* states(UObject* s, FProperty*& p) { p = PROP(s, "StickerStates"); return &p->at<u8>(s); }
 static Mark markAt(const u8* v) {
     static const UStruct* t = static_cast<UStruct*>(find("/Script/CashCleanerSim.StickerState")); static const i32 tag = prop(t, "stickerTag")->offset, at = prop(t, "LocalTransform")->offset;
@@ -66,6 +66,9 @@ void tick() {                                                                   
     }
 }
 
+// The label gun in somebody else's hand counts as picked up here too, so with every label it used it began to show our own player where the next one would go. The label remover does the same.
+static void modePre(HookCall& c) { if (Obj* r = S.live() && c.self->outer ? objects::get(c.self->outer) : nullptr) if (r->held && r->owner != S.me) c.a<u8>("Mode") = 0; }
+
 // ---- the freeze gun
 static void pinned(HookCall& c) {
     if (!S.live() || objects::applying() || policy::visual(c.self)) return; Obj* r = objects::adopt(c.self); if (!r) return;
@@ -76,7 +79,7 @@ void init() { on(M_Mark, hMark); }
 void reset() { g_here.clear(); g_host.clear(); g_known.clear(); g_waiting.clear(); g_gone.clear(); g_count = -1; g_next = 0; }
 void start() {
     reset(); if (UObject* s = sub()) { FProperty* p; u8* m = states(s, p); eachSetSlot(m, p->mapLayout[3], [&](u8* e, i32) { g_known.insert(*reinterpret_cast<FGuid*>(e)); }); }
-    hook("/Script/CashCleanerSim.InteractiveObject", "SetFrozen", nullptr, pinned);
+    hook("/Script/CashCleanerSim.InteractiveObject", "SetFrozen", nullptr, pinned); hook("/Script/CashCleanerSim.StickerManagerObjectComponent", "SetMode", modePre);
 }
 std::string debug() { UObject* s = sub(); if (!s) return "none"; FProperty* p; u8* m = states(s, p); return std::to_string(setCount(m)) + " stickers, known " + std::to_string(g_known.size()) + ", waiting " + std::to_string(g_waiting.size()) + ", other ids " + std::to_string(g_here.size()); }
 }
