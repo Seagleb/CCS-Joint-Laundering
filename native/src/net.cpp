@@ -7,7 +7,7 @@
 #include <cstring>
 #include <algorithm>
 #include <unordered_map>
-namespace ue { void logf(const char* fmt, ...); }
+namespace ue { void logf(const char* fmt, ...); void keepOutOfLog(const std::string& s); }
 using ue::logf;
 
 namespace net {
@@ -27,7 +27,7 @@ bool listenTcp(uint16_t port, std::string& err) {
 }
 uint32_t connectTcp(const std::string& host, uint16_t port, std::string& err) {
     if (!wsa()) { err = "Windows sockets are not available"; return 0; }
-    addrinfo hint{}, *res = nullptr; hint.ai_family = AF_INET; hint.ai_socktype = SOCK_STREAM;
+    ue::keepOutOfLog(host); addrinfo hint{}, *res = nullptr; hint.ai_family = AF_INET; hint.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hint, &res) || !res) { err = "Cannot find the address " + host; return 0; }
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); tune(s); connect(s, res->ai_addr, int(res->ai_addrlen)); freeaddrinfo(res);
     uint32_t id = g_next++; Conn& c = g_c[id]; c.s = s; c.who = host; c.t0 = GetTickCount64(); return id;

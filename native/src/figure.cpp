@@ -39,7 +39,7 @@ static void share(int i) {                                                      
     }
 }
 bool load(const std::string& dir, std::string& err) {
-    std::vector<u8> d; if (!read(dir + "\\crew.bin", d)) { err = "cannot read " + dir + "\\crew.bin"; return false; }
+    std::vector<u8> d; if (!read(dir + "\\crew.bin", d)) { err = "cannot read crew.bin"; return false; }
     size_t at = 8; auto left = [&](size_t n) { return at + n <= d.size(); }; const bool v2 = d.size() >= 8 && !memcmp(d.data(), "CCF2", 4); const size_t each = v2 ? 52 : 48; const u32 pieces = d.size() < 8 || (memcmp(d.data(), "CCF1", 4) && !v2) ? 0 : *reinterpret_cast<u32*>(&d[4]); if (v2 ? pieces != FP_COUNT : pieces != FP_Hood && pieces != FP_Hips && pieces != FP_SleeveL) { err = "crew.bin is not a figure"; return false; }
     Mesh m[FP_COUNT]; m[FP_SleeveL].joint = {0.7, -20, 148}; m[FP_SleeveR].joint = {0.7, 20, 148};
     for (u32 c = 0; c < pieces; c++) {

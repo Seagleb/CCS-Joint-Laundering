@@ -1,6 +1,6 @@
 # Joint Laundering: development notes
 
-State, 2026-12-31: version 1.2.2 (build 235119) is released. It fixes the old boombox for guests, the place of the CO-OP button, hooks in a second session, and switches pressed by two players at once; see "Boomboxes", "The CO-OP button", "Hooks" and "Rules per machine" below. It connects to 1.2.1 and 1.2, but not to 1.1. Game version 1.7.5.1419. What players read is [package/README.txt](package/README.txt). Until 2026-12-30 the mod was called Cash Cleaner Co-op; its folder in the game (`CashCleanerCoop`) and its DLL keep the old name, so that installing replaces an older copy.
+State, 2027-01-01: version 1.2.3 (build 080704) is released. The only change since 1.2.2: `coop.log` leaves out IP addresses and Steam IDs, see "The log" below. It connects to 1.2.2, 1.2.1 and 1.2, but not to 1.1. Game version 1.7.5.1419. What players read is [package/README.txt](package/README.txt). Until 2026-12-30 the mod was called Cash Cleaner Co-op; its folder in the game (`CashCleanerCoop`) and its DLL keep the old name, so that installing replaces an older copy.
 
 ## Folders
 | Path | What |
@@ -63,6 +63,7 @@ For a new version change `CCS_VERSION` in `native/src/session.h`. The numbers fo
 - **Phone** (`progress_phone.cpp`): the host's phone gets the notifications and calls, and tells the others. A guest's own ones are blocked. With every notification goes whether it has to wait on the host (a call, the banner of a finished quest); then it waits here too. What came while somebody was still loading is handed over when they are in (`T_Missed`, the last 20).
 - **Joining** (`session.cpp`, `loadworld.cpp`): the host has the game collect its present world (`GetSaveStates` with `recollect`), writes slot 91, the guest loads it as slot 90, both files are deleted again. The players' own slots 1 to 3 are never used.
 - **Transport** (`net.cpp`): Steam's `ISteamNetworkingSockets` (P2P) and plain TCP, port 27488.
+- **The log** (`logf` in `ue.cpp`) goes to `coop.log`, which every start of the game begins anew. Players attach it to public bug reports, so each line passes a filter that takes out IP addresses, addresses somebody typed (`keepOutOfLog`), Steam IDs and invitations. The players' names stay in, they tell who did what. Up to 1.2.2 everything was written as it came.
 - **Guests** cannot earn achievements or change Steam statistics in somebody else's game (`guest.cpp`).
 
 ## Traps
@@ -99,7 +100,7 @@ For a new version change `CCS_VERSION` in `native/src/session.h`. The numbers fo
 
 ## What was tested
 - **Over Steam:** 1.0, 1.1 and 1.2 by two players, about 40 minutes in all, each time in a new game; 1.2.1 by up to three players, one and a half hours. Each version fixes what turned up in the session before.
-- **With two copies on one PC:** 1.2.2, in short tests of its fixes, of the installer and of joining, also together with 1.2.1 and 1.2. That was: boomboxes (also with 60 ms delay and 2 % loss, and in a second session), light switches, 80 presses by both players within a moment, guest and host swapped and coming again without restarting the game, the menus at 15 screen sizes. Single machines and tools were mostly tried on older builds.
+- **With two copies on one PC:** 1.2.3: its log, the installer and joining, also together with 1.2.2. The rest of it is 1.2.2, which had short tests of its fixes, of the installer and of joining, also together with 1.2.1 and 1.2. That was: boomboxes (also with 60 ms delay and 2 % loss, and in a second session), light switches, 80 presses by both players within a moment, guest and host swapped and coming again without restarting the game, the menus at 15 screen sizes. Single machines and tools were mostly tried on older builds.
 - **Never:** more than three players, the endings of the story, sessions longer than that.
 - **Only read or seen, not tried:** outlines with the scanner and shelf drawers, pneumatic mail, money pig, mortar, lift, sticker remover and sticker gun by hand.
 

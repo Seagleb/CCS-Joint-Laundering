@@ -23,9 +23,9 @@ By hand: copy everything inside the folder "files" to
   Cash Cleaner Simulator\CashCleanerSimulator\Binaries\Win64
 
 Updating from an older version: the same three steps. Nothing has to be
-removed first. Everybody should update. 1.2.2 can still play together with
-1.2.1 and 1.2, but then the fixes below only work in part. 1.0 and 1.1
-cannot join.
+removed first. Everybody should update. 1.2.3 can still play together with
+1.2.2, 1.2.1 and 1.2, but then the changes below only work in part. 1.0 and
+1.1 cannot join.
 
 To remove the mod, start Uninstall.bat.
 
@@ -63,6 +63,11 @@ HOW IT WORKS
 - When a guest leaves, the things they carried stay in the workshop.
 - When the host leaves, the session ends for everybody.
 - The pause menu does not stop the game while others are playing.
+
+
+NEW IN 1.2.3
+- The mod's log no longer contains IP addresses, Steam IDs and invitations.
+  The Steam names of everybody who played are still in it.
 
 
 NEW IN 1.2.2
@@ -132,9 +137,9 @@ IF SOMETHING GOES WRONG
   Copy it before you start the game again: every start begins a new one.
 - Found a bug? Report it here and say what you were doing at that moment:
   https://github.com/Seagleb/CCS-Joint-Laundering/issues
-  The logs of the host and the guest help a lot. They can contain Steam
-  names, Steam IDs and IP addresses of everybody who played, and what is
-  posted there is public, so take those out first.
+  The logs of the host and the guest help a lot. They contain the Steam
+  names of everybody who played, but since 1.2.3 no Steam IDs and no IP
+  addresses. What is posted there is public.
 
 
 The mod is loaded by UE4SS 4.0.0 (https://github.com/UE4SS-RE/RE-UE4SS),

@@ -148,6 +148,7 @@ struct Call {
     template <class T> T ret() const { return fn ? *reinterpret_cast<T*>(buf + fn->retOffset) : T{}; }
     bool retBool() const { return fn && fn->retOffset != 0xFFFF && buf[fn->retOffset]; }
 };
-void logf(const char* fmt, ...);
+void logf(const char* fmt, ...);                 // to coop.log, without IP addresses, Steam IDs and invitations
+void keepOutOfLog(const std::string& s);          // this text, too: an address that somebody typed
 double now_ms();                                                         // high resolution clock
 }

@@ -3,11 +3,29 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstdarg>
+#include <algorithm>
 #include <mutex>
 
 namespace ue {
 
-// ---- logging (shared by the whole DLL; Lua drains it, and it also goes to a file)
+// ---- logging (shared by the whole DLL, goes to coop.log)
+// Players attach that file to public bug reports. So every line loses its IP addresses, Steam IDs and invitations here, whoever wrote it. The players' names stay, they tell who did what.
+static std::vector<std::string> g_private;
+void keepOutOfLog(const std::string& s) { if (!s.empty() && std::find(g_private.begin(), g_private.end(), s) == g_private.end()) g_private.push_back(s); }
+static bool digit(char c) { return c >= '0' && c <= '9'; }
+static bool inWord(char c) { return digit(c) || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
+static size_t isPrivate(const char* p, const char*& as) {                       // how many characters from here on, and what to write instead
+    auto num = [&](size_t i) { size_t k = i; while (digit(p[k])) k++; return k - i; }; size_t n = 0;
+    if (!strncmp(p, "+ccscoop ", 9)) { as = "(invitation)"; n = 9 + num(9); size_t k = n + 1; if (p[n] == ' ') while (digit(p[k]) || (p[k] >= 'a' && p[k] <= 'f')) k++; return k > n + 1 && !inWord(p[k]) ? k : n; }     // Steam ID and key
+    as = "(Steam ID)"; if (!strncmp(p, "7656119", 7) && num(0) == 17) return 17; if (!strncmp(p, "[U:1:", 5) && num(5) && p[5 + num(5)] == ']') return 6 + num(5);
+    as = "(address)"; for (auto& s : g_private) if (!strncmp(p, s.c_str(), s.size()) && !inWord(p[s.size()])) return s.size();
+    for (int i = 0; i < 4; i++) { const size_t k = num(n); if (!k || k > 3 || atoi(p + n) > 255 || (i < 3 && p[n + k] != '.')) return 0; n += k + (i < 3); }          // the game's version, 1.7.5.1419, is none
+    return inWord(p[n]) || (p[n] == '.' && digit(p[n + 1])) ? 0 : n;
+}
+static std::string clean(const char* p) {
+    std::string o; const char* as = ""; char before = 0;
+    while (*p) { const size_t n = inWord(before) || before == '.' ? 0 : isPrivate(p, as); if (n) { o += as; p += n; before = ')'; } else o += before = *p++; } return o;
+}
 static FILE* g_log = nullptr;
 void logf(const char* fmt, ...) {
     char b[2048]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
@@ -20,7 +38,7 @@ void logf(const char* fmt, ...) {
     }
     if (g_log) {
         SYSTEMTIME t; GetLocalTime(&t);
-        fprintf(g_log, "%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, b); fflush(g_log);
+        fprintf(g_log, "%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, clean(b).c_str()); fflush(g_log);
     }
 }
 

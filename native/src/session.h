@@ -6,7 +6,7 @@
 
 namespace coop {
 using namespace ue;
-#define CCS_VERSION "1.2.2"                                                      // what players see
+#define CCS_VERSION "1.2.3"                                                      // what players see
 constexpr u32 PROTO = 120;                                                     // raise it with every change of a message or of the order in the gate tables: both PCs must have the same number
 constexpr u32 TESTED_BUILD = 0x933f7e32;                                          // gameBuild() of game version 1.7.5.1419, which this version of the mod was made with
 constexpr u16 PORT = 27488; constexpr int MAX_PLAYERS = 8;
